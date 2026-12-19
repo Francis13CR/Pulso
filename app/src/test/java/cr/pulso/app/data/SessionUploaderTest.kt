@@ -17,7 +17,9 @@ import cr.pulso.app.strava.UploadOutcome
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.Dispatcher
@@ -39,6 +41,8 @@ import org.robolectric.RobolectricTestRunner
 import java.io.File
 import java.time.Instant
 import java.util.Collections
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
 class SessionUploaderTest {
@@ -367,12 +371,18 @@ class SessionUploaderTest {
         createFinishedSession(sessionId)
         saveCredentials()
         repository.updateUploadState(sessionId, UploadStatus.UPLOADING, null, null)
+        // Recent UPLOADING timestamp relative to the uploader clock (not stale).
+        db.openHelper.writableDatabase.execSQL(
+            "UPDATE sessions SET lastUpdatedAtMs = ? WHERE id = ?",
+            arrayOf<Any>(nowMs, sessionId),
+        )
 
         val outcome = uploader().upload(sessionId)
 
         assertEquals(UploadOutcome.Error("Ya hay una subida en curso."), outcome)
         val detail = repository.getSessionDetail(sessionId)!!
         assertEquals(UploadStatus.UPLOADING.name, detail.session.uploadStatus)
+        assertEquals(nowMs, detail.session.lastUpdatedAtMs)
         assertTrue(requests.isEmpty())
     }
 
@@ -524,5 +534,251 @@ class SessionUploaderTest {
         // response had no activity_id, then poll returns the activity_id.
         assertEquals("/api/v3/uploads", requests.first().path)
         assertTrue(requests.none { it.path == "/oauth/token" })
+    }
+
+    @Test
+    fun overlappingUploadDuringRefreshOnlyRefreshesOnceAndSecondIsRejected() = runBlocking {
+        val sessionId = "overlap-refresh"
+        createFinishedSession(sessionId)
+        saveCredentials(
+            accessToken = "old-access",
+            refreshToken = "old-refresh",
+            expiresAtSec = (nowMs / 1000L) + 60L,
+        )
+        val refreshArrived = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                requests.add(request)
+                return when (request.path) {
+                    "/oauth/token" -> {
+                        refreshArrived.countDown()
+                        release.await(5, TimeUnit.SECONDS)
+                        MockResponse().setBody(
+                            """{"access_token":"new-access","refresh_token":"new-refresh","expires_at":2000000000}""",
+                        )
+                    }
+                    "/api/v3/uploads" -> MockResponse().setBody(
+                        """{"id":21,"activity_id":902}""",
+                    )
+                    else -> defaultResponse(request)
+                }
+            }
+        }
+
+        // Separate uploader instances simulate leaving and re-entering the screen.
+        val first = async(Dispatchers.IO) { uploader().upload(sessionId) }
+        val second = async(Dispatchers.IO) { uploader().upload(sessionId) }
+        try {
+            assertTrue("Refresh did not reach server", refreshArrived.await(5, TimeUnit.SECONDS))
+            // Give the overlapping call time to pass its guard and start a second refresh
+            // on the old (non-atomic) implementation.
+            delay(400)
+            assertEquals(
+                UploadStatus.UPLOADING.name,
+                repository.getSessionDetail(sessionId)!!.session.uploadStatus,
+            )
+        } finally {
+            release.countDown()
+        }
+        val outcomes = listOf(first.await(), second.await())
+        assertEquals(1, requests.count { it.path == "/oauth/token" })
+        assertEquals(1, requests.count { it.path == "/api/v3/uploads" })
+        assertEquals(1, outcomes.count { it == UploadOutcome.Success(902L) })
+        assertEquals(1, outcomes.count { it == UploadOutcome.Error("Ya hay una subida en curso.") })
+        val detail = repository.getSessionDetail(sessionId)!!
+        assertEquals(UploadStatus.UPLOADED.name, detail.session.uploadStatus)
+        assertEquals(902L, detail.session.stravaActivityId)
+        assertNull(detail.session.uploadError)
+    }
+
+    @Test
+    fun overlappingUploadsOnlyOneRunsNetworkAndSecondIsRejected() = runBlocking {
+        val sessionId = "overlap-upload"
+        createFinishedSession(sessionId)
+        saveCredentials()
+        val uploadArrived = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                requests.add(request)
+                if (request.path == "/api/v3/uploads") {
+                    uploadArrived.countDown()
+                    release.await(5, TimeUnit.SECONDS)
+                    return MockResponse().setBody("""{"id":20,"activity_id":901}""")
+                }
+                return defaultResponse(request)
+            }
+        }
+
+        val first = async(Dispatchers.IO) { uploader().upload(sessionId) }
+        try {
+            assertTrue("Upload did not reach server", uploadArrived.await(5, TimeUnit.SECONDS))
+            val second = uploader().upload(sessionId)
+            assertEquals(UploadOutcome.Error("Ya hay una subida en curso."), second)
+            assertEquals(1, requests.size)
+            assertEquals(
+                UploadStatus.UPLOADING.name,
+                repository.getSessionDetail(sessionId)!!.session.uploadStatus,
+            )
+        } finally {
+            release.countDown()
+        }
+        assertEquals(UploadOutcome.Success(901L), first.await())
+        val detail = repository.getSessionDetail(sessionId)!!
+        assertEquals(UploadStatus.UPLOADED.name, detail.session.uploadStatus)
+        assertEquals(901L, detail.session.stravaActivityId)
+        assertNull(detail.session.uploadError)
+        assertEquals(1, requests.size)
+    }
+
+    @Test
+    fun staleUploadingIsRetryableAndTransitionsToUploadedWithNewActivityId() = runBlocking {
+        val sessionId = "stale-upload-retry"
+        createFinishedSession(sessionId)
+        saveCredentials()
+        repository.updateUploadState(sessionId, UploadStatus.UPLOADING, 111L, "old error")
+        db.openHelper.writableDatabase.execSQL(
+            "UPDATE sessions SET lastUpdatedAtMs = ? WHERE id = ?",
+            arrayOf<Any>(nowMs - 180_000L - 1L, sessionId),
+        )
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                requests.add(request)
+                return when {
+                    request.path == "/api/v3/uploads" -> MockResponse().setBody(
+                        """{"id":22,"activity_id":903}""",
+                    )
+                    else -> defaultResponse(request)
+                }
+            }
+        }
+
+        val outcome = uploader().upload(sessionId)
+
+        assertEquals(UploadOutcome.Success(903L), outcome)
+        val detail = repository.getSessionDetail(sessionId)!!
+        assertEquals(UploadStatus.UPLOADED.name, detail.session.uploadStatus)
+        assertEquals(903L, detail.session.stravaActivityId)
+        assertNull(detail.session.uploadError)
+        assertEquals(1, requests.size)
+    }
+
+    @Test
+    fun staleUploadingRetryFailureEndsFailedNotUploading() = runBlocking {
+        val sessionId = "stale-upload-fail"
+        createFinishedSession(sessionId)
+        saveCredentials()
+        repository.updateUploadState(sessionId, UploadStatus.UPLOADING, null, null)
+        db.openHelper.writableDatabase.execSQL(
+            "UPDATE sessions SET lastUpdatedAtMs = ? WHERE id = ?",
+            arrayOf<Any>(nowMs - 180_000L, sessionId),
+        )
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                requests.add(request)
+                return MockResponse().setBody(
+                    """{"id":23,"error":"Token invalid","status":"error"}""",
+                )
+            }
+        }
+
+        val outcome = uploader().upload(sessionId)
+
+        assertEquals(UploadOutcome.Error("Token invalid"), outcome)
+        val detail = repository.getSessionDetail(sessionId)!!
+        assertEquals(UploadStatus.FAILED.name, detail.session.uploadStatus)
+        assertEquals("Token invalid", detail.session.uploadError)
+        assertNull(detail.session.stravaActivityId)
+    }
+
+    @Test
+    fun staleUploadingHelperHonorsThresholdBoundary() {
+        val t = 1_000_000L
+        val stale = SessionUploader.STALE_UPLOADING_MS
+        assertFalse(SessionUploader.isUploadInProgressStale(UploadStatus.UPLOADING, t, t + stale - 1L))
+        assertTrue(SessionUploader.isUploadInProgressStale(UploadStatus.UPLOADING, t, t + stale))
+        assertTrue(SessionUploader.isUploadInProgressStale(UploadStatus.UPLOADING, t, t + stale + 5_000L))
+        assertFalse(SessionUploader.isUploadInProgressStale(UploadStatus.UPLOADING, t, t))
+        assertFalse(SessionUploader.isUploadInProgressStale(UploadStatus.UPLOADING, t, t - 1_000L))
+        for (other in listOf(UploadStatus.NOT_UPLOADED, UploadStatus.FAILED, UploadStatus.UPLOADED)) {
+            assertFalse(SessionUploader.isUploadInProgressStale(other, 0L, t))
+        }
+    }
+
+    @Test
+    fun claimUploadIsAtomicAndOnlyClaimsFreshOrStaleRowsAtBoundary() = runBlocking {
+        val sessionId = "claim-boundary"
+        createFinishedSession(sessionId)
+        val stale = SessionUploader.STALE_UPLOADING_MS
+
+        repository.updateUploadState(
+            sessionId,
+            UploadStatus.UPLOADING,
+            null,
+            null,
+            nowMs = nowMs - stale + 1L,
+        )
+        assertFalse(repository.claimUpload(sessionId, nowMs = nowMs, staleUploadingMs = stale))
+
+        repository.updateUploadState(
+            sessionId,
+            UploadStatus.UPLOADING,
+            null,
+            null,
+            nowMs = nowMs - stale,
+        )
+        assertTrue(repository.claimUpload(sessionId, nowMs = nowMs, staleUploadingMs = stale))
+        // Immediately after claiming, the row is fresh UPLOADING and cannot be re-claimed.
+        assertFalse(repository.claimUpload(sessionId, nowMs = nowMs, staleUploadingMs = stale))
+        val claimed = repository.getSessionDetail(sessionId)!!.session
+        assertEquals(UploadStatus.UPLOADING.name, claimed.uploadStatus)
+        assertNull(claimed.stravaActivityId)
+        assertNull(claimed.uploadError)
+        assertEquals(nowMs, claimed.lastUpdatedAtMs)
+
+        assertTrue(repository.claimUpload(sessionId, nowMs = nowMs + stale, staleUploadingMs = stale))
+
+        // UPLOADED rows are never claimable, regardless of age.
+        repository.updateUploadState(sessionId, UploadStatus.UPLOADED, 555L, null, nowMs = nowMs)
+        assertFalse(
+            repository.claimUpload(
+                sessionId,
+                nowMs = nowMs + stale * 10,
+                staleUploadingMs = stale,
+            ),
+        )
+    }
+
+    @Test
+    fun alreadyUploadedWithoutActivityIdReturnsErrorWithoutNetwork() = runBlocking {
+        val sessionId = "session-uploaded-no-id"
+        createFinishedSession(sessionId)
+        saveCredentials()
+        repository.updateUploadState(sessionId, UploadStatus.UPLOADED, null, null)
+
+        val outcome = uploader().upload(sessionId)
+
+        assertEquals(UploadOutcome.Error("La actividad ya fue subida."), outcome)
+        assertTrue(requests.isEmpty())
+    }
+
+    @Test
+    fun staleUploadingWithMissingCredentialsEndsFailedNotUploading() = runBlocking {
+        val sessionId = "stale-upload-creds"
+        createFinishedSession(sessionId)
+        repository.updateUploadState(sessionId, UploadStatus.UPLOADING, null, null)
+        db.openHelper.writableDatabase.execSQL(
+            "UPDATE sessions SET lastUpdatedAtMs = ? WHERE id = ?",
+            arrayOf<Any>(nowMs - SessionUploader.STALE_UPLOADING_MS - 1L, sessionId),
+        )
+
+        val outcome = uploader().upload(sessionId)
+
+        assertEquals(UploadOutcome.Error("Configura Strava en Ajustes."), outcome)
+        val detail = repository.getSessionDetail(sessionId)!!
+        assertEquals(UploadStatus.FAILED.name, detail.session.uploadStatus)
+        assertEquals("Configura Strava en Ajustes.", detail.session.uploadError)
+        assertTrue(requests.isEmpty())
     }
 }

@@ -176,15 +176,52 @@ class SessionRepository(private val db: PulsoDatabase) {
         status: UploadStatus,
         activityId: Long? = null,
         error: String? = null,
+        nowMs: Long = System.currentTimeMillis(),
     ) {
         dao.updateUploadState(
             sessionId = sessionId,
             status = status.name,
             activityId = activityId,
             error = error,
-            updatedAtMs = System.currentTimeMillis(),
+            updatedAtMs = nowMs,
         )
     }
+
+    /**
+     * Atomically claims a session for upload, stamping it UPLOADING at [nowMs].
+     * A persisted UPLOADING row is claimable only when its lastUpdatedAtMs is at
+     * least [staleUploadingMs] old.
+     */
+    suspend fun claimUpload(
+        sessionId: String,
+        nowMs: Long = System.currentTimeMillis(),
+        staleUploadingMs: Long,
+    ): Boolean = dao.claimUpload(
+        sessionId = sessionId,
+        uploading = UploadStatus.UPLOADING.name,
+        nowMs = nowMs,
+        staleBeforeMs = nowMs - staleUploadingMs,
+    ) > 0
+
+    /**
+     * Transitions a claimed upload to its terminal state (UPLOADED/FAILED) only if
+     * the row still belongs to the claim stamped at [claimedAtMs].
+     */
+    suspend fun finishUpload(
+        sessionId: String,
+        claimedAtMs: Long,
+        status: UploadStatus,
+        activityId: Long? = null,
+        error: String? = null,
+        nowMs: Long = System.currentTimeMillis(),
+    ): Boolean = dao.updateUploadStateIfOwned(
+        sessionId = sessionId,
+        claimedAtMs = claimedAtMs,
+        status = status.name,
+        activityId = activityId,
+        error = error,
+        updatedAtMs = nowMs,
+    ) > 0
 
     private fun SessionEntity.toPlan(steps: List<SessionStepEntity>): SessionPlan = SessionPlan(
         sessionId = id,

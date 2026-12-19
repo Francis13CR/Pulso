@@ -17,6 +17,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -60,6 +61,7 @@ import cr.pulso.app.ui.common.openExternalUrl
 import cr.pulso.app.workout.StepLabels
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
@@ -137,10 +139,28 @@ fun SessionSummaryContent(
     var errorDismissed by remember(sessionId) { mutableStateOf(false) }
     val uploadStatus = parseUploadStatus(session.uploadStatus)
     val dbUploadError = session.uploadError?.takeIf { it.isNotBlank() }
+    var stalenessNowMs by remember(sessionId) { mutableLongStateOf(System.currentTimeMillis()) }
 
     LaunchedEffect(uploadStatus, dbUploadError) {
         errorDismissed = false
     }
+    // While a persisted UPLOADING state is showing (no local upload running), keep
+    // checking time so an abandoned upload becomes retryable without leaving the screen.
+    LaunchedEffect(uploadStatus, uploading) {
+        stalenessNowMs = System.currentTimeMillis()
+        if (uploadStatus == UploadStatus.UPLOADING && !uploading) {
+            while (true) {
+                delay(5_000L)
+                stalenessNowMs = System.currentTimeMillis()
+            }
+        }
+    }
+    val uploadInProgressStale = uploadStatus == UploadStatus.UPLOADING &&
+        SessionUploader.isUploadInProgressStale(
+            status = uploadStatus,
+            lastUpdatedAtMs = session.lastUpdatedAtMs,
+            nowMs = stalenessNowMs,
+        )
 
     val startUpload: () -> Unit = {
         if (!uploading) {
@@ -226,6 +246,7 @@ fun SessionSummaryContent(
             settings = settings,
             uploadStatus = uploadStatus,
             uploading = uploading,
+            uploadInProgressStale = uploadInProgressStale,
             errorDismissed = errorDismissed,
             onDismissError = { errorDismissed = true },
             onUpload = startUpload,
@@ -678,6 +699,7 @@ private fun StravaCard(
     settings: AppSettings?,
     uploadStatus: UploadStatus,
     uploading: Boolean,
+    uploadInProgressStale: Boolean,
     errorDismissed: Boolean,
     onDismissError: () -> Unit,
     onUpload: () -> Unit,
@@ -712,7 +734,7 @@ private fun StravaCard(
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
-            uploading || uploadStatus == UploadStatus.UPLOADING -> {
+            uploading -> {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -724,6 +746,31 @@ private fun StravaCard(
                         fontWeight = FontWeight.SemiBold,
                     )
                 }
+            }
+            uploadStatus == UploadStatus.UPLOADING && !uploadInProgressStale -> {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                    Text(
+                        text = "Subiendo a Strava…",
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+            uploadStatus == UploadStatus.UPLOADING -> {
+                Text(
+                    text = "La subida anterior quedó a medias.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                PrimaryButton(
+                    text = "Reintentar subida",
+                    onClick = onUpload,
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
             uploadStatus == UploadStatus.UPLOADED -> {
                 Text(
