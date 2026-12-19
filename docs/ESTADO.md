@@ -38,9 +38,20 @@ Actualizado: 2026-12-19
 - Historial y detalle: borrar una sesión la quita de la lista y elimina su archivo TCX de `files/exports`; la sesión restante y los ajustes persisten tras `force-stop` y reapertura.
 - Logcat sin `FATAL EXCEPTION` ni ANR.
 
+## Verificado en el Moto (Motorola Edge 60 Fusion, Android 17, 2026-12-19)
+
+- Instalación y permisos reales (dispositivos cercanos, ubicación precisa, notificaciones, batería eximida); Bluetooth encendido.
+- Banda Coospo H808S real emparejada («808S 0023711»): FC en vivo (53–74 bpm), guardada como banda seleccionada.
+- GPS real con fix (precisión ~2–3 m): una corrida libre de 5:37 (con pausa) grabó 297 puntos de ruta, 82,5 m acumulados y FC media 61 / máxima 74.
+- La sesión sobrevivió con la pantalla apagada y el teléfono desconectado del cable durante varios minutos: siguió el servicio en primer plano, se grabaron puntos y FC, y los avisos de FC baja se repitieron cada 60 s (11:35:17 a 11:40:18).
+- Con YouTube Music reproduciendo «A Horse with No Name», los avisos de 11:36:17 y 11:37:17 pidieron foco `MAY_DUCK`; el sistema atenuó la música al 20 % y la devolvió al 100 % al terminar (~4 s), incluso con la pantalla apagada en el segundo aviso; YT Music siguió reproduciendo.
+- Al finalizar se generó el TCX real y el resumen: 5:37 activo, 2:03 en pausa, 0,08 km, ritmo medio 68:07 /km, FC 61/74, 100 % del tiempo por debajo de 140–152. El TCX se validó con 297 trackpoints, HR por punto, distancia y tiempos UTC.
+- Ritmo en pantalla: caminando 30 m de ida y vuelta el ritmo quedó `--:--` porque la ventana de 15 s no llegó a 20 m (máximo ~17 m); es el filtro anti-ruido esperado. Corriendo/trotando a paso normal debe mostrarse.
+- Logcat sin `FATAL EXCEPTION` ni ANR; sin servicio en primer plano tras finalizar.
+
 ## Pendiente de prueba real (requiere el Moto, la banda y credenciales)
 
-Seguir la lista de verificación del `README.md`: conectar la H808S real y ver FC en vivo/reconexión; GPS en calle; pantalla bloqueada y YouTube Music (incluido el riesgo de que la música se pause en vez de atenuarse); avisos de FC/ritmo, intervalos reales, pausa/reanudación y pérdida de banda; OAuth real y subida a Strava con credenciales propias verificando distancia, ritmo, FC y mapa; exportar TCX y subirlo a mano desde la web de Strava como respaldo; restaurar tras muerte de proceso en un equipo real.
+Seguir la lista de verificación del `README.md`. Ya se probaron en el Moto la H808S, GPS, pantalla apagada con avisos, atenuación de YouTube Music, pausa/reanudación, resumen y TCX real. Queda por probar: OAuth real y subida a Strava con credenciales propias verificando distancia, ritmo, FC y mapa (y el respaldo de subir el TCX a mano desde la web); corrida/trote al aire libre de varios minutos para ver ritmo, splits y alertas de ritmo (caminar 30 m quedó por debajo del umbral de 20 m/15 s y mostró `--:--`, como está diseñado); corte y reconexión de la banda; sesión larga (15+ min) con pantalla bloqueada; restaurar tras muerte de proceso en un equipo real; y confirmar que YouTube Music nunca se pausa sola con avisos repetidos.
 
 ## Seguimiento conocido (no bloqueante)
 
