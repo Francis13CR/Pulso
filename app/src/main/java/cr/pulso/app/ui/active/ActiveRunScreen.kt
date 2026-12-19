@@ -108,6 +108,7 @@ fun ActiveRunScreen(
     var bindTimedOut by remember { mutableStateOf(false) }
 
     val bound = runState != null
+    val serviceStarting = runState?.starting == true
 
     // Never stay on the loading spinner forever if binding fails (e.g. bindService
     // returns false or the service never connects): expose a retryable error state.
@@ -121,9 +122,10 @@ fun ActiveRunScreen(
         bindTimedOut = true
     }
 
-    // While binding/starting/restoring, don't flash "no active session" immediately.
-    LaunchedEffect(bound, rawSnapshot?.sessionId) {
-        if (!bound || rawSnapshot != null) {
+    // While binding/starting/restoring (including a queued start waiting for the
+    // previous session's finalization), don't flash "no active session" immediately.
+    LaunchedEffect(bound, rawSnapshot?.sessionId, serviceStarting) {
+        if (!bound || rawSnapshot != null || serviceStarting) {
             emptyGraceElapsed = false
             return@LaunchedEffect
         }
@@ -159,6 +161,7 @@ fun ActiveRunScreen(
         runState != null,
         rawSnapshot?.sessionId,
         rawSnapshot?.status,
+        serviceStarting,
         emptyGraceElapsed,
         bindTimedOut,
     ) {
@@ -167,6 +170,7 @@ fun ActiveRunScreen(
             if (bindTimedOut) onFinishConfirmHandled()
             return@LaunchedEffect
         }
+        if (serviceStarting && rawSnapshot == null) return@LaunchedEffect
         when {
             rawSnapshot == null -> if (emptyGraceElapsed) onFinishConfirmHandled()
             rawSnapshot.status == SessionStatus.FINISHED -> onFinishConfirmHandled()
@@ -221,7 +225,7 @@ fun ActiveRunScreen(
                 bindRetryKey++
             },
         )
-        !bound || !emptyGraceElapsed -> ActiveRunMessageScreen(
+        !bound || serviceStarting || !emptyGraceElapsed -> ActiveRunMessageScreen(
             message = "Cargando entrenamiento…",
             onBack = onBack,
             showProgress = true,

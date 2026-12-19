@@ -40,6 +40,7 @@ import cr.pulso.app.ui.templates.TemplatesScreen
  */
 sealed interface NavRequest {
     data class OpenSummary(val sessionId: String) : NavRequest
+    data object OpenActiveRun : NavRequest
     data object OpenFinishConfirm : NavRequest
 }
 
@@ -110,6 +111,15 @@ fun AppNav(
                 // lifecycle after process death, so its data flow never starts.
                 navController.navigate(PulsoRoutes.summary(request.sessionId)) {
                     popUpTo(PulsoRoutes.HOME) { inclusive = false }
+                }
+                onNavRequestHandled()
+            }
+            NavRequest.OpenActiveRun -> {
+                if (navController.currentBackStackEntry?.destination?.route != PulsoRoutes.ACTIVE_RUN) {
+                    navController.navigate(PulsoRoutes.ACTIVE_RUN) {
+                        popUpTo(PulsoRoutes.HOME) { inclusive = false }
+                        launchSingleTop = true
+                    }
                 }
                 onNavRequestHandled()
             }
@@ -243,18 +253,20 @@ fun AppNav(
             ),
         ) { entry ->
             val sessionId = entry.arguments?.getString(PulsoRoutes.ARG_SESSION_ID).orEmpty()
+            val goHome: () -> Unit = {
+                navController.navigate(PulsoRoutes.HOME) {
+                    popUpTo(PulsoRoutes.HOME) { inclusive = true }
+                    launchSingleTop = true
+                }
+            }
             SummaryScreen(
                 sessionId = sessionId,
                 container = container,
                 onOpenSettings = {
                     navController.navigate(PulsoRoutes.SETTINGS) { launchSingleTop = true }
                 },
-                onDone = {
-                    navController.navigate(PulsoRoutes.HOME) {
-                        popUpTo(PulsoRoutes.HOME) { inclusive = true }
-                        launchSingleTop = true
-                    }
-                },
+                onBack = goHome,
+                onDone = goHome,
             )
         }
         composable(PulsoRoutes.HISTORY) {

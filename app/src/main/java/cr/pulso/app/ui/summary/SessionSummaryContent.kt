@@ -37,6 +37,7 @@ import cr.pulso.app.core.model.GoalTarget
 import cr.pulso.app.core.model.HrCheckStatus
 import cr.pulso.app.core.model.RangeStats
 import cr.pulso.app.core.model.SessionMode
+import cr.pulso.app.core.model.SessionStatus
 import cr.pulso.app.core.model.SessionSummary
 import cr.pulso.app.core.model.StepResult
 import cr.pulso.app.core.model.StepSpec
@@ -73,6 +74,40 @@ sealed interface SessionDetailUiState {
     data class Loaded(val detail: SessionDetail) : SessionDetailUiState
 }
 
+internal enum class SessionDetailLoadAction {
+    LOADED,
+    RETRY,
+    NOT_FOUND,
+}
+
+/**
+ * Decides what to do with a detail load attempt. Right after a workout ends the
+ * ActiveRun screen navigates to Summary before the service commits the finished row,
+ * so an unfinished session (or a row not created yet) is retried briefly instead of
+ * flashing an empty "resumen no disponible" / uploadable summary.
+ */
+internal object SessionDetailLoadPolicy {
+    const val MAX_PENDING_ATTEMPTS = 40
+    const val RETRY_DELAY_MS = 250L
+
+    fun decide(detail: SessionDetail?, attempt: Int): SessionDetailLoadAction = when {
+        detail == null -> if (attempt < MAX_PENDING_ATTEMPTS) {
+            SessionDetailLoadAction.RETRY
+        } else {
+            SessionDetailLoadAction.NOT_FOUND
+        }
+        detail.summary == null && detail.session.status != SessionStatus.FINISHED.name ->
+            if (attempt < MAX_PENDING_ATTEMPTS) {
+                SessionDetailLoadAction.RETRY
+            } else {
+                SessionDetailLoadAction.LOADED
+            }
+        else -> SessionDetailLoadAction.LOADED
+    }
+}
+
+internal fun SessionDetail.hasSummaryForActions(): Boolean = summary != null
+
 /**
  * Loads a session detail and refreshes it whenever the finished session row changes
  * (e.g. upload state transitions from the application-scoped uploader). Returns the
@@ -95,15 +130,39 @@ fun rememberSessionDetailState(
         if (state !is SessionDetailUiState.Loaded) {
             state = SessionDetailUiState.Loading
         }
-        state = try {
-            val detail = withContext(Dispatchers.IO) {
-                repository.getSessionDetail(sessionId)
+        var attempt = 0
+        while (true) {
+            val detail = try {
+                withContext(Dispatchers.IO) {
+                    repository.getSessionDetail(sessionId)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                state = SessionDetailUiState.Error(e.message ?: "No se pudo cargar la sesión.")
+                return@LaunchedEffect
             }
-            if (detail == null) SessionDetailUiState.NotFound else SessionDetailUiState.Loaded(detail)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            SessionDetailUiState.Error(e.message ?: "No se pudo cargar la sesión.")
+            when (SessionDetailLoadPolicy.decide(detail, attempt)) {
+                SessionDetailLoadAction.LOADED -> {
+                    state = if (detail == null) {
+                        SessionDetailUiState.NotFound
+                    } else {
+                        SessionDetailUiState.Loaded(detail)
+                    }
+                    return@LaunchedEffect
+                }
+                SessionDetailLoadAction.NOT_FOUND -> {
+                    state = SessionDetailUiState.NotFound
+                    return@LaunchedEffect
+                }
+                SessionDetailLoadAction.RETRY -> {
+                    if (state !is SessionDetailUiState.Loading) {
+                        state = SessionDetailUiState.Loading
+                    }
+                    attempt++
+                    delay(SessionDetailLoadPolicy.RETRY_DELAY_MS)
+                }
+            }
         }
     }
     return state to { reloadTick++ }
@@ -162,8 +221,10 @@ fun SessionSummaryContent(
             nowMs = stalenessNowMs,
         )
 
+    val canUseSummaryActions = detail.hasSummaryForActions()
+
     val startUpload: () -> Unit = {
-        if (!uploading) {
+        if (canUseSummaryActions && !uploading) {
             uploading = true
             actionMessage = null
             errorDismissed = false
@@ -185,7 +246,7 @@ fun SessionSummaryContent(
     }
 
     val startExport: () -> Unit = {
-        if (!exporting) {
+        if (canUseSummaryActions && !exporting) {
             exporting = true
             actionMessage = null
             scope.launch {
@@ -240,38 +301,40 @@ fun SessionSummaryContent(
             SplitsCard(summary)
         }
 
-        SectionTitle("Strava")
-        StravaCard(
-            detail = detail,
-            settings = settings,
-            uploadStatus = uploadStatus,
-            uploading = uploading,
-            uploadInProgressStale = uploadInProgressStale,
-            errorDismissed = errorDismissed,
-            onDismissError = { errorDismissed = true },
-            onUpload = startUpload,
-            onOpenSettings = onOpenSettings,
-            onOpenActivity = { activityId ->
-                openExternalUrl(context, container.stravaClient.activityUrl(activityId))
-                    .onFailure { error ->
-                        actionMessage = error.message ?: "No se pudo abrir Strava."
-                    }
-            },
-        )
+        if (canUseSummaryActions) {
+            SectionTitle("Strava")
+            StravaCard(
+                detail = detail,
+                settings = settings,
+                uploadStatus = uploadStatus,
+                uploading = uploading,
+                uploadInProgressStale = uploadInProgressStale,
+                errorDismissed = errorDismissed,
+                onDismissError = { errorDismissed = true },
+                onUpload = startUpload,
+                onOpenSettings = onOpenSettings,
+                onOpenActivity = { activityId ->
+                    openExternalUrl(context, container.stravaClient.activityUrl(activityId))
+                        .onFailure { error ->
+                            actionMessage = error.message ?: "No se pudo abrir Strava."
+                        }
+                },
+            )
 
-        SectionTitle("Archivo TCX")
-        OutlinedSectionCard {
-            Text(
-                text = "Comparte el archivo TCX de esta sesión o súbelo manualmente a Strava.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            SecondaryButton(
-                text = if (exporting) "Preparando TCX…" else "Exportar/compartir TCX",
-                onClick = { if (!exporting) startExport() },
-                enabled = !exporting,
-                modifier = Modifier.fillMaxWidth(),
-            )
+            SectionTitle("Archivo TCX")
+            OutlinedSectionCard {
+                Text(
+                    text = "Comparte el archivo TCX de esta sesión o súbelo manualmente a Strava.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                SecondaryButton(
+                    text = if (exporting) "Preparando TCX…" else "Exportar/compartir TCX",
+                    onClick = { if (!exporting) startExport() },
+                    enabled = !exporting,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
         }
 
         val localNotice = actionMessage

@@ -54,10 +54,23 @@ object WorkoutNotification {
             .setOngoing(true)
             .build()
 
+    fun buildFinalizingNotification(context: Context, title: String): Notification =
+        baseBuilder(context, title.ifBlank { "Entrenamiento" }, "Finalizando…")
+            .setOngoing(true)
+            .build()
+
     fun buildActiveNotification(context: Context, snapshot: SessionSnapshot): Notification {
         val builder = baseBuilder(context, activeTitle(snapshot), activeText(snapshot))
             .setOngoing(true)
-            .setContentIntent(mainActivityIntent(context, REQ_CONTENT_ACTIVE, snapshot.sessionId, false))
+            .setContentIntent(
+                mainActivityIntent(
+                    context = context,
+                    requestCode = REQ_CONTENT_ACTIVE,
+                    sessionId = null,
+                    openFinishConfirm = false,
+                    openActiveRun = true,
+                ),
+            )
 
         if (snapshot.status == SessionStatus.PAUSED) {
             builder.addAction(
@@ -182,16 +195,20 @@ object WorkoutNotification {
     private fun mainActivityIntent(
         context: Context,
         requestCode: Int,
-        sessionId: String,
+        sessionId: String?,
         openFinishConfirm: Boolean,
+        openActiveRun: Boolean = false,
     ): PendingIntent {
         val intent = Intent(context, MainActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-            if (sessionId.isNotBlank()) {
+            if (!sessionId.isNullOrBlank()) {
                 putExtra(WorkoutService.EXTRA_SESSION_ID, sessionId)
             }
             if (openFinishConfirm) {
                 putExtra(WorkoutService.EXTRA_OPEN_FINISH_CONFIRM, true)
+            }
+            if (openActiveRun) {
+                putExtra(WorkoutService.EXTRA_OPEN_ACTIVE_RUN, true)
             }
         }
         return PendingIntent.getActivity(

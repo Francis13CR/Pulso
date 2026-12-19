@@ -21,7 +21,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        handleIntent(intent)
+        // Only route the launch intent on a fresh start; on configuration change or
+        // process restore the nav state is reused instead of replaying old extras.
+        if (savedInstanceState == null) {
+            handleIntent(intent)
+        }
         val container = (application as PulsoApp).container
         setContent {
             PulsoTheme {
@@ -48,19 +52,34 @@ class MainActivity : ComponentActivity() {
 
     private fun handleIntent(intent: Intent?) {
         if (intent == null) return
-        val sessionId = intent.getStringExtra(WorkoutService.EXTRA_SESSION_ID)
-        val openFinishConfirm = intent.getBooleanExtra(
-            WorkoutService.EXTRA_OPEN_FINISH_CONFIRM,
-            false,
-        )
-        if (openFinishConfirm) {
-            navRequest.value = NavRequest.OpenFinishConfirm
-        } else if (!sessionId.isNullOrBlank()) {
-            navRequest.value = NavRequest.OpenSummary(sessionId)
-        }
-        // Consume the extras so a configuration change or process restore does not
-        // replay the same navigation request.
-        intent.removeExtra(WorkoutService.EXTRA_SESSION_ID)
-        intent.removeExtra(WorkoutService.EXTRA_OPEN_FINISH_CONFIRM)
+        navRequestForIntent(intent)?.let { navRequest.value = it }
+        consumeNavExtras(intent)
     }
+}
+
+/**
+ * Maps a launch/notification intent to a navigation request. Kept pure so the routing
+ * precedence is unit-tested: finish confirmation > active-run > finished summary.
+ */
+internal fun navRequestForIntent(intent: Intent?): NavRequest? {
+    if (intent == null) return null
+    if (intent.getBooleanExtra(WorkoutService.EXTRA_OPEN_FINISH_CONFIRM, false)) {
+        return NavRequest.OpenFinishConfirm
+    }
+    if (intent.getBooleanExtra(WorkoutService.EXTRA_OPEN_ACTIVE_RUN, false)) {
+        return NavRequest.OpenActiveRun
+    }
+    val sessionId = intent.getStringExtra(WorkoutService.EXTRA_SESSION_ID)
+    return if (!sessionId.isNullOrBlank()) NavRequest.OpenSummary(sessionId) else null
+}
+
+/**
+ * Consumes routing extras so a configuration change or process restore does not replay
+ * the same navigation request.
+ */
+internal fun consumeNavExtras(intent: Intent?) {
+    intent ?: return
+    intent.removeExtra(WorkoutService.EXTRA_SESSION_ID)
+    intent.removeExtra(WorkoutService.EXTRA_OPEN_FINISH_CONFIRM)
+    intent.removeExtra(WorkoutService.EXTRA_OPEN_ACTIVE_RUN)
 }

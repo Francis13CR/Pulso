@@ -12,6 +12,7 @@ import android.os.IBinder
 import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
+import android.widget.Toast
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
@@ -65,6 +66,7 @@ data class ActiveRunState(
     val snapshot: SessionSnapshot? = null,
     val bandConnection: BandConnectionState = BandConnectionState.Disconnected,
     val restored: Boolean = false,
+    val starting: Boolean = false,
 )
 
 class WorkoutService : Service() {
@@ -91,6 +93,7 @@ class WorkoutService : Service() {
     private var foregroundActive: Boolean = false
     private var finalizationCompleted: Boolean = false
     private val finalizing = AtomicBoolean(false)
+    private val startCoordinator = FinalizationStartCoordinator()
 
     private var speaker: Speaker? = null
     private var vibration: Vibration? = null
@@ -205,28 +208,61 @@ class WorkoutService : Service() {
         }
         if (plan == null) {
             Log.w(TAG, "Ignorando ACTION_START sin un plan válido")
+            if (hasOngoingWork()) {
+                // Never tear down an active/finalizing session because a malformed
+                // start request arrived; just satisfy the foreground-start obligation.
+                keepForegroundForOngoingWork()
+                showStartRejectedMessage("No se pudo iniciar el entrenamiento.")
+                return START_STICKY
+            }
             enterForeground(WorkoutNotification.buildInitialNotification(this, getString(R.string.app_name)))
             stopForegroundCompat()
             stopSelf()
             return START_NOT_STICKY
         }
-        if (finalizationCompleted && finalizing.get()) {
-            // The previous session is saved and only waiting to stop; allow a fresh start.
-            resetAfterFinalizationForNewStart()
-        }
-        if (!enterForeground(WorkoutNotification.buildInitialNotification(this, plan.title))) {
-            return START_NOT_STICKY
+        when (
+            startCoordinator.requestStart(
+                plan = plan,
+                finalizing = finalizing.get(),
+                finalizationCompleted = finalizationCompleted,
+            )
+        ) {
+            FinalizationStartCoordinator.StartRequestResult.QUEUED -> {
+                // The old session keeps its persistence, completion speech and final
+                // notification; the queued workout starts as soon as it settles.
+                _runState.update {
+                    ActiveRunState(bandConnection = bandConnection, restored = false, starting = true)
+                }
+                keepForegroundForOngoingWork()
+                Log.i(TAG, "Entrenamiento anterior en finalización; inicio en espera: ${plan.sessionId}")
+                return START_STICKY
+            }
+            FinalizationStartCoordinator.StartRequestResult.START_NOW_AFTER_RESET -> {
+                cancelFinalizationStopDelay()
+                resetAfterFinalizationForNewStart()
+            }
+            FinalizationStartCoordinator.StartRequestResult.START_NOW -> Unit
         }
         if (engine != null || starting || restoring) {
             Log.i(TAG, "Ya hay un entrenamiento activo; se ignora el nuevo inicio")
-            if (engine != null) {
-                updateActiveNotification(force = true)
-            } else if (restoring) {
-                enterForeground(WorkoutNotification.buildRestoringNotification(this))
-            }
+            keepForegroundForOngoingWork(plan)
+            showStartRejectedMessage("Ya hay un entrenamiento activo.")
             return START_STICKY
         }
+        return launchStart(plan)
+    }
+
+    private fun hasOngoingWork(): Boolean =
+        engine != null || finalizing.get() || starting || restoring
+
+    private fun launchStart(plan: SessionPlan): Int {
+        if (!enterForeground(WorkoutNotification.buildInitialNotification(this, plan.title))) {
+            return START_NOT_STICKY
+        }
         starting = true
+        _runState.update { current ->
+            current.copy(snapshot = null, restored = false, starting = true)
+        }
         serviceScope.launch {
             try {
                 val existing = try {
@@ -255,6 +291,32 @@ class WorkoutService : Service() {
         return START_STICKY
     }
 
+    private fun keepForegroundForOngoingWork(fallbackPlan: SessionPlan? = null) {
+        val activeEngine = engine
+        val notification = when {
+            activeEngine != null && finalizing.get() ->
+                WorkoutNotification.buildFinalizingNotification(this, activeEngine.snapshot.title)
+            activeEngine != null && activeEngine.snapshot.status != SessionStatus.FINISHED ->
+                WorkoutNotification.buildActiveNotification(this, activeEngine.snapshot)
+            activeEngine != null ->
+                WorkoutNotification.buildFinalizingNotification(this, activeEngine.snapshot.title)
+            restoring -> WorkoutNotification.buildRestoringNotification(this)
+            else -> WorkoutNotification.buildInitialNotification(
+                this,
+                fallbackPlan?.title ?: getString(R.string.app_name),
+            )
+        }
+        enterForeground(notification)
+    }
+
+    private fun showStartRejectedMessage(message: String) {
+        runCatching {
+            Toast.makeText(applicationContext, message, Toast.LENGTH_SHORT).show()
+        }.onFailure { error ->
+            Log.w(TAG, "No se pudo mostrar el aviso de inicio rechazado", error)
+        }
+    }
+
     private suspend fun startNewSession(plan: SessionPlan) {
         val settings = readSettings()
         withContext(Dispatchers.IO) { container.sessionRepository.createSession(plan) }
@@ -280,6 +342,7 @@ class WorkoutService : Service() {
                 snapshot = newEngine.snapshot,
                 bandConnection = bandConnection,
                 restored = false,
+                starting = false,
             )
         }
         startRuntimeLoops()
@@ -323,6 +386,7 @@ class WorkoutService : Service() {
                 snapshot = restoredEngine.snapshot,
                 bandConnection = bandConnection,
                 restored = true,
+                starting = false,
             )
         }
         startRuntimeLoops()
@@ -564,6 +628,7 @@ class WorkoutService : Service() {
                 snapshot = snapshot,
                 bandConnection = bandConnection,
                 restored = sessionRestored,
+                starting = false,
             )
         }
         if (snapshot.status != SessionStatus.FINISHED) {
@@ -770,11 +835,17 @@ class WorkoutService : Service() {
         }
     }
 
+    private fun cancelFinalizationStopDelay() {
+        val job = finalizationJob ?: return
+        finalizationJob = null
+        job.cancel()
+    }
+
     private fun resetAfterFinalizationForNewStart() {
-        finalizationJob?.cancel()
         finalizationJob = null
         finalizing.set(false)
         finalizationCompleted = false
+        startCoordinator.reset()
         engine = null
         activeSessionId = null
         sessionRestored = false
@@ -789,7 +860,11 @@ class WorkoutService : Service() {
         queuedCheckpoint = null
         lastNotifiedStatus = null
         lastNotificationAtMs = 0L
-        _runState.value = ActiveRunState(bandConnection = bandConnection, restored = false)
+        _runState.value = ActiveRunState(
+            bandConnection = bandConnection,
+            restored = false,
+            starting = false,
+        )
     }
 
     private suspend fun persistFinishedSession(
@@ -890,6 +965,20 @@ class WorkoutService : Service() {
         postFinalNotification(summary)
         stopForegroundCompat()
         finalizationCompleted = true
+        when (val next = startCoordinator.onFinalizationSettled()) {
+            is FinalizationStartCoordinator.PostFinalizationAction.StartPending -> {
+                finalizationJob = null
+                Log.i(
+                    TAG,
+                    "Entrenamiento ${summary.sessionId} finalizado; se inicia el inicio en espera " +
+                        next.plan.sessionId,
+                )
+                resetAfterFinalizationForNewStart()
+                launchStart(next.plan)
+                return
+            }
+            FinalizationStartCoordinator.PostFinalizationAction.StopAfterDelay -> Unit
+        }
         delay(FINAL_STOP_DELAY_MS)
         stopSelf()
     }
@@ -937,6 +1026,12 @@ class WorkoutService : Service() {
         releaseWakeLock()
         engine = null
         activeSessionId = null
+        startCoordinator.reset()
+        _runState.value = ActiveRunState(
+            bandConnection = bandConnection,
+            restored = false,
+            starting = false,
+        )
         stopForegroundCompat()
         stopSelf()
     }
@@ -1000,6 +1095,7 @@ class WorkoutService : Service() {
         const val EXTRA_PLAN_JSON = "plan_json"
         const val EXTRA_SESSION_ID = "session_id"
         const val EXTRA_OPEN_FINISH_CONFIRM = "open_finish_confirm"
+        const val EXTRA_OPEN_ACTIVE_RUN = "open_active_run"
         const val NOTIF_ID_ACTIVE = 1001
         const val NOTIF_ID_FINAL = 1002
 

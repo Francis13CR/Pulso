@@ -1,7 +1,6 @@
 package cr.pulso.app.ui.summary
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -29,21 +28,30 @@ fun SummaryScreen(
     sessionId: String,
     container: AppContainer,
     onOpenSettings: () -> Unit,
+    onBack: () -> Unit,
     onDone: () -> Unit,
 ) {
     val (state, reload) = rememberSessionDetailState(container.sessionRepository, sessionId)
     Scaffold(
-        topBar = { PulsoTopBar(title = "Resumen") },
+        topBar = { PulsoTopBar(title = "Resumen", onBack = onBack) },
         containerColor = MaterialTheme.colorScheme.background,
     ) { padding ->
         when (val current = state) {
-            SessionDetailUiState.Loading -> Box(
+            SessionDetailUiState.Loading -> Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(padding),
-                contentAlignment = Alignment.Center,
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 CircularProgressIndicator()
+                Spacer(modifier = Modifier.height(12.dp))
+                Text(
+                    text = "Cargando resumen…",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
             }
             SessionDetailUiState.NotFound -> Column(
                 modifier = Modifier
