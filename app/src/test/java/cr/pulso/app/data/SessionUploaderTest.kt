@@ -250,6 +250,57 @@ class SessionUploaderTest {
     }
 
     @Test
+    fun existingStaleTcxFileIsRegeneratedWithCaloriesAndHeartRateBeforeUpload() = runBlocking {
+        val sessionId = "session-stale-tcx"
+        val exportsDir = File(filesDir, "exports").apply { mkdirs() }
+        val staleFile = File(exportsDir, "$sessionId.tcx").apply {
+            writeText("""<TrainingCenterDatabase><old-format/></TrainingCenterDatabase>""")
+        }
+        val summary = createFinishedSession(sessionId, tcxPath = staleFile.absolutePath)
+        repository.appendTrackPoints(
+            listOf(
+                TrackPointEntity(
+                    sessionId = sessionId,
+                    idx = 0,
+                    timeMs = startMs + 1_000,
+                    latitude = -34.6037,
+                    longitude = -58.3816,
+                    elevationM = null,
+                    accuracyM = 4.0f,
+                    distanceMeters = 10.0,
+                    activeTimeMs = 1_000,
+                    heartRate = 141,
+                    stepIndex = null,
+                ),
+            ),
+        )
+        saveCredentials()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                requests.add(request)
+                return when {
+                    request.path == "/api/v3/uploads" -> MockResponse().setBody(
+                        """{"id":11,"status":"ready","activity_id":556}""",
+                    )
+                    else -> defaultResponse(request)
+                }
+            }
+        }
+
+        val outcome = uploader().upload(sessionId)
+
+        assertEquals(UploadOutcome.Success(556), outcome)
+        assertEquals(summary.sessionId, sessionId)
+        val uploadedXml = staleFile.readText()
+        assertFalse("Stale TCX content should have been replaced", uploadedXml.contains("old-format"))
+        assertTrue(uploadedXml.contains("<Calories>0</Calories>"))
+        assertTrue(uploadedXml.contains("<HeartRateBpm><Value>141</Value></HeartRateBpm>"))
+        val body = requests.single().body.readUtf8()
+        assertTrue(body.contains("<Calories>0</Calories>"))
+        assertTrue(body.contains("<HeartRateBpm><Value>141</Value></HeartRateBpm>"))
+    }
+
+    @Test
     fun expiresSoonTriggersRefreshAndPersistsNewTokens() = runBlocking {
         val sessionId = "session-refresh"
         createFinishedSession(sessionId)

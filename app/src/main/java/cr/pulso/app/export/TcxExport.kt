@@ -12,8 +12,9 @@ import java.io.File
 
 /**
  * Shared TCX resolution/regeneration used by both the share action and the Strava
- * uploader. Prefers the TCX written at finish time and regenerates it lazily from
- * the persisted summary + track points when the file is missing.
+ * uploader. Regenerates the TCX from the persisted summary + track points whenever
+ * the summary is available so exports always use the current writer; falls back to
+ * the file written at finish time when regeneration is not possible.
  */
 object TcxExport {
 
@@ -30,27 +31,34 @@ object TcxExport {
         filesDir: File,
     ): Result<File> {
         val sessionId = detail.session.id
-        val existingPath = detail.session.tcxPath
-        if (!existingPath.isNullOrBlank()) {
-            val existing = File(existingPath)
-            if (existing.isFile && existing.canRead() && existing.length() > 0L) {
-                return Result.success(existing)
+        val existing = detail.session.tcxPath
+            ?.takeIf { it.isNotBlank() }
+            ?.let(::File)
+            ?.takeIf { it.isFile && it.canRead() && it.length() > 0L }
+        val summary = detail.summary
+        if (summary != null) {
+            return try {
+                val points = withContext(Dispatchers.IO) {
+                    sessionRepository.getTrackPoints(sessionId).map { it.toRecord() }
+                }
+                val file = withContext(Dispatchers.IO) {
+                    write(summary, points, filesDir, sessionId)
+                }
+                Result.success(file)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (existing != null) {
+                    Result.success(existing)
+                } else {
+                    Result.failure(IllegalStateException("No se pudo generar el archivo TCX.", e))
+                }
             }
         }
-        val summary = detail.summary
-            ?: return Result.failure(IllegalStateException("No se pudo generar el archivo TCX."))
-        return try {
-            val points = withContext(Dispatchers.IO) {
-                sessionRepository.getTrackPoints(sessionId).map { it.toRecord() }
-            }
-            val file = withContext(Dispatchers.IO) {
-                write(summary, points, filesDir, sessionId)
-            }
-            Result.success(file)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Result.failure(IllegalStateException("No se pudo generar el archivo TCX.", e))
+        return if (existing != null) {
+            Result.success(existing)
+        } else {
+            Result.failure(IllegalStateException("No se pudo generar el archivo TCX."))
         }
     }
 

@@ -38,6 +38,10 @@ object TcxWriter {
             .append("</TotalTimeSeconds>\n")
         sb.append("        <DistanceMeters>").append(formatDecimal(summary.distanceMeters, 3))
             .append("</DistanceMeters>\n")
+        // Calories is a required element in the TCX v2 schema even though Pulso does not
+        // estimate energy expenditure. Omitting it makes the file schema-invalid and Strava
+        // ignores heart-rate data from such uploads.
+        sb.append("        <Calories>0</Calories>\n")
         // Official TCX v2 Lap order: AverageHeartRateBpm precedes MaximumHeartRateBpm.
         summary.avgHr?.let {
             sb.append("        <AverageHeartRateBpm><Value>").append(it)

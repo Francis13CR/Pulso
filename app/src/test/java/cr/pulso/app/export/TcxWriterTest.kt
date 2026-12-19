@@ -116,15 +116,23 @@ class TcxWriterTest {
         assertEquals(1234.567, lap.textOf("DistanceMeters").toDouble(), 0.001)
         assertEquals("178", lap.requiredChild("MaximumHeartRateBpm").textOf("Value"))
         assertEquals("152", lap.requiredChild("AverageHeartRateBpm").textOf("Value"))
-        // TCX v2 schema order inside <Lap>: AverageHeartRateBpm before MaximumHeartRateBpm.
+        // TCX v2 schema order inside <Lap>: Calories, AverageHeartRateBpm, MaximumHeartRateBpm.
+        // Calories is required by the schema even though Pulso does not estimate it.
         val lapChildNames = (0 until lap.childNodes.length)
             .map { lap.childNodes.item(it) }
             .filterIsInstance<Element>()
             .map { it.localName }
+        val caloriesIndex = lapChildNames.indexOf("Calories")
         val avgIndex = lapChildNames.indexOf("AverageHeartRateBpm")
         val maxIndex = lapChildNames.indexOf("MaximumHeartRateBpm")
+        assertTrue("Calories should be present (order: $lapChildNames)", caloriesIndex >= 0)
+        assertEquals("0", lap.requiredChild("Calories").textContent)
         assertTrue("AverageHeartRateBpm should be present", avgIndex >= 0)
         assertTrue("MaximumHeartRateBpm should be present", maxIndex >= 0)
+        assertTrue(
+            "Calories must precede AverageHeartRateBpm (order: $lapChildNames)",
+            caloriesIndex < avgIndex,
+        )
         assertTrue(
             "AverageHeartRateBpm must precede MaximumHeartRateBpm (order: $lapChildNames)",
             avgIndex < maxIndex,
@@ -171,8 +179,7 @@ class TcxWriterTest {
         val speed3 = trackpoints[2].requiredChild("Extensions").requiredChild("TPX").requiredChild("Speed")
         assertEquals(100.25 / 30.0, speed3.textContent.toDouble(), 0.001)
 
-        // No calories or cadence in the output.
-        assertTrue(doc.childrenByTag("Calories").isEmpty())
+        // No cadence or running dynamics in the output.
         assertTrue(doc.childrenByTag("Cadence").isEmpty())
         assertTrue(doc.childrenByTag("RunCadence").isEmpty())
     }

@@ -3,7 +3,7 @@
 [![Licencia: MIT](https://img.shields.io/badge/Licencia-MIT-yellow.svg)](LICENSE)
 ![Android](https://img.shields.io/badge/Android-8%2B-3DDC84?logo=android&logoColor=white)
 ![Kotlin](https://img.shields.io/badge/Kotlin-2.2-7F52FF?logo=kotlin&logoColor=white)
-![Pruebas](https://img.shields.io/badge/pruebas-263%20JVM%20en%20verde-brightgreen)
+![Pruebas](https://img.shields.io/badge/pruebas-264%20JVM%20en%20verde-brightgreen)
 
 **Aplicación Android de entrenamiento para correr que te avisa por voz y vibración cuando tu frecuencia cardíaca o tu ritmo se salen de la zona que planificaste.**
 
@@ -26,7 +26,7 @@ Además de la corrida libre con objetivos opcionales, permite armar entrenamient
 
 ## Estado del proyecto
 
-Pulso está en **desarrollo activo** y ya es funcional para uso personal. La base está completa, compila y las **263 pruebas JVM pasan**. Se verificaron manualmente flujos de punta a punta en una tableta Android 14 y en un Motorola Edge 60 Fusion con Android 17, incluida una banda Coospo H808S real, GPS real, pausa/reanudación, avisos con la pantalla apagada, atenuación de YouTube Music, resumen y TCX con track y FC.
+Pulso está en **desarrollo activo** y ya es funcional para uso personal. La base está completa, compila y las **264 pruebas JVM pasan**. Se verificaron manualmente flujos de punta a punta en una tableta Android 14 y en un Motorola Edge 60 Fusion con Android 17, incluida una banda Coospo H808S real, GPS real, pausa/reanudación, avisos con la pantalla apagada, atenuación de YouTube Music, resumen y TCX con track y FC.
 
 Quedan pendientes de prueba con cuentas y condiciones reales: completar OAuth y una subida real a Strava con credenciales propias, una corrida larga al aire libre, corte y reconexión de la banda, restauración tras muerte de proceso y sesiones prolongadas con pantalla bloqueada. El detalle de lo verificado y lo pendiente está en [`docs/ESTADO.md`](docs/ESTADO.md) y la lista de pruebas de calle en [`docs/PRUEBAS_CAMPO.md`](docs/PRUEBAS_CAMPO.md).
 
@@ -48,7 +48,7 @@ Quedan pendientes de prueba con cuentas y condiciones reales: completar OAuth y 
 
 Hay un **APK de depuración** disponible en la sección de releases:
 
-- https://github.com/Francis13CR/Pulso/releases/tag/v0.1.0-pruebas
+- https://github.com/Francis13CR/Pulso/releases/tag/v0.1.1-pruebas
 
 Para instalarlo por adb:
 
@@ -148,7 +148,7 @@ Notas:
 Tecnologías: **Kotlin**, **Jetpack Compose (Material 3)**, corrutinas, **Room**, **DataStore**, `FusedLocationProviderClient`, Bluetooth LE nativo, `TextToSpeech`, `VibratorManager`, **OkHttp** y **kotlinx.serialization**. Un solo módulo `app`, `minSdk 26`, `compileSdk`/`targetSdk 35`.
 
 ```bash
-./gradlew testDebugUnitTest      # 263 pruebas JVM
+./gradlew testDebugUnitTest      # 264 pruebas JVM
 ./gradlew connectedDebugAndroidTest
 ./gradlew assembleDebug
 ```

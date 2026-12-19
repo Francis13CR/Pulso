@@ -23,7 +23,7 @@ Actualizado: 2026-12-19
 
 ## Verificación automatizada
 
-- `./gradlew testDebugUnitTest`: **263 tests JVM en verde** (0 fallos, 0 errores, 0 omitidos). Incluye motor de sesión, alertas, GPS/ritmo, parser BLE, TCX, Strava (MockWebServer + loopback real), Room/DataStore con Robolectric, uploader, conexión Strava, notificaciones y pruebas Robolectric del servicio (incluido el arranque encolado durante la finalización).
+- `./gradlew testDebugUnitTest`: **264 tests JVM en verde** (0 fallos, 0 errores, 0 omitidos). Incluye motor de sesión, alertas, GPS/ritmo, parser BLE, TCX, Strava (MockWebServer + loopback real), Room/DataStore con Robolectric, uploader, conexión Strava, notificaciones y pruebas Robolectric del servicio (incluido el arranque encolado durante la finalización).
 - `./gradlew assembleDebug`: compila correctamente. APK: `app/build/outputs/apk/debug/app-debug.apk`.
 - `connectedDebugAndroidTest`: sin fuentes instrumentadas propias (NO-SOURCE); la capa de datos se verifica con Robolectric en JVM.
 
