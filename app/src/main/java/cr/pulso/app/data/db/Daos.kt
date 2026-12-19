@@ -1,0 +1,146 @@
+package cr.pulso.app.data.db
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import androidx.room.Transaction
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface TemplateDao {
+
+    @Transaction
+    @Query("SELECT * FROM workout_templates ORDER BY id ASC")
+    fun observeTemplates(): Flow<List<TemplateWithBlocks>>
+
+    @Transaction
+    @Query("SELECT * FROM workout_templates WHERE id = :id")
+    suspend fun getTemplate(id: Long): TemplateWithBlocks?
+
+    @Query("SELECT * FROM workout_blocks WHERE templateId = :templateId ORDER BY `order` ASC, id ASC")
+    suspend fun getBlocksForTemplate(templateId: Long): List<WorkoutBlockEntity>
+
+    @Insert
+    suspend fun insertTemplate(template: WorkoutTemplateEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertTemplate(template: WorkoutTemplateEntity)
+
+    @Query("DELETE FROM workout_templates WHERE id = :id")
+    suspend fun deleteTemplate(id: Long)
+
+    @Query("DELETE FROM workout_blocks WHERE templateId = :templateId")
+    suspend fun deleteBlocksForTemplate(templateId: Long)
+
+    @Insert
+    suspend fun insertBlocks(blocks: List<WorkoutBlockEntity>)
+
+    @Query("SELECT COUNT(*) FROM workout_templates")
+    suspend fun countTemplates(): Int
+}
+
+@Dao
+interface SessionDao {
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertSession(session: SessionEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertSteps(steps: List<SessionStepEntity>)
+
+    @Query("SELECT * FROM sessions WHERE id = :id")
+    suspend fun getSession(id: String): SessionEntity?
+
+    @Query(
+        "SELECT * FROM sessions " +
+            "WHERE status != 'FINISHED' AND checkpointJson IS NOT NULL " +
+            "ORDER BY lastUpdatedAtMs DESC, startedAtMs DESC LIMIT 1",
+    )
+    suspend fun getActiveSession(): SessionEntity?
+
+    @Query("SELECT * FROM session_steps WHERE sessionId = :sessionId ORDER BY stepIndex ASC")
+    suspend fun getSteps(sessionId: String): List<SessionStepEntity>
+
+    @Query(
+        "UPDATE sessions SET status = :status, startedAtMs = :startedAtMs, " +
+            "activeTimeMs = :activeTimeMs, pausedMs = :pausedMs, " +
+            "distanceMeters = :distanceMeters, checkpointJson = :checkpointJson, " +
+            "lastUpdatedAtMs = :lastUpdatedAtMs " +
+            "WHERE id = :sessionId AND status != 'FINISHED'",
+    )
+    suspend fun saveCheckpoint(
+        sessionId: String,
+        status: String,
+        startedAtMs: Long,
+        activeTimeMs: Long,
+        pausedMs: Long,
+        distanceMeters: Double,
+        checkpointJson: String,
+        lastUpdatedAtMs: Long,
+    ): Int
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertTrackPoints(points: List<TrackPointEntity>)
+
+    @Query("SELECT * FROM track_points WHERE sessionId = :sessionId ORDER BY idx ASC")
+    suspend fun getTrackPoints(sessionId: String): List<TrackPointEntity>
+
+    @Query("SELECT COUNT(*) FROM track_points WHERE sessionId = :sessionId")
+    suspend fun countTrackPoints(sessionId: String): Int
+
+    @Query("SELECT MAX(idx) FROM track_points WHERE sessionId = :sessionId")
+    suspend fun maxTrackPointIdx(sessionId: String): Int?
+
+    @Query(
+        "UPDATE sessions SET status = 'FINISHED', startedAtMs = :startedAtMs, " +
+            "endedAtMs = :endedAtMs, activeTimeMs = :activeTimeMs, pausedMs = :pausedMs, " +
+            "distanceMeters = :distanceMeters, avgPaceSecPerKm = :avgPaceSecPerKm, " +
+            "avgHr = :avgHr, maxHr = :maxHr, summaryJson = :summaryJson, " +
+            "goalsResultJson = :goalsResultJson, splitsJson = :splitsJson, " +
+            "completedAllSteps = :completedAllSteps, tcxPath = :tcxPath, " +
+            "lastUpdatedAtMs = :lastUpdatedAtMs " +
+            "WHERE id = :sessionId AND status != 'FINISHED'",
+    )
+    suspend fun finishSession(
+        sessionId: String,
+        startedAtMs: Long,
+        endedAtMs: Long,
+        activeTimeMs: Long,
+        pausedMs: Long,
+        distanceMeters: Double,
+        avgPaceSecPerKm: Int?,
+        avgHr: Int?,
+        maxHr: Int?,
+        summaryJson: String,
+        goalsResultJson: String?,
+        splitsJson: String,
+        completedAllSteps: Boolean,
+        tcxPath: String,
+        lastUpdatedAtMs: Long,
+    ): Int
+
+    @Query(
+        "UPDATE session_steps SET resultJson = :resultJson " +
+            "WHERE sessionId = :sessionId AND stepIndex = :stepIndex",
+    )
+    suspend fun updateStepResult(sessionId: String, stepIndex: Int, resultJson: String)
+
+    @Query("SELECT * FROM sessions WHERE status = 'FINISHED' ORDER BY startedAtMs DESC")
+    fun observeHistory(): Flow<List<SessionEntity>>
+
+    @Query("DELETE FROM sessions WHERE id = :id")
+    suspend fun deleteSession(id: String)
+
+    @Query(
+        "UPDATE sessions SET uploadStatus = :status, stravaActivityId = :activityId, " +
+            "uploadError = :error, lastUpdatedAtMs = :updatedAtMs WHERE id = :sessionId",
+    )
+    suspend fun updateUploadState(
+        sessionId: String,
+        status: String,
+        activityId: Long?,
+        error: String?,
+        updatedAtMs: Long,
+    ): Int
+}

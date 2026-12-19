@@ -38,3 +38,56 @@ data class AppSettings(
     val onboardingDone: Boolean = false,
     val templatesSeeded: Boolean = false,
 )
+
+object Zones {
+    private const val ZONE_COUNT = 5
+
+    fun validate(zones: List<HrZone>): List<String> {
+        val errors = mutableListOf<String>()
+        if (zones.size != ZONE_COUNT) {
+            errors += "Deben existir exactamente $ZONE_COUNT zonas (hay ${zones.size})"
+        }
+        zones.forEachIndexed { position, zone ->
+            val expectedIndex = position + 1
+            if (zone.index != expectedIndex) {
+                errors += "La zona en la posición ${position + 1} debe tener índice $expectedIndex (tiene ${zone.index})"
+            }
+            if (zone.low >= zone.high) {
+                errors += "Zona ${zone.index}: el límite inferior (${zone.low}) debe ser menor que el superior (${zone.high})"
+            }
+            if (zone.low <= 0) {
+                errors += "Zona ${zone.index}: el límite inferior debe ser mayor que 0"
+            }
+            if (position > 0) {
+                val previous = zones[position - 1]
+                val expectedLow = previous.high + 1
+                if (zone.low != expectedLow) {
+                    val kind = if (zone.low > expectedLow) "hueco" else "solapamiento"
+                    errors += "Zona ${zone.index}: $kind con la zona ${previous.index} (debería empezar en $expectedLow, empieza en ${zone.low})"
+                }
+            }
+        }
+        return errors
+    }
+
+    fun zoneFor(zones: List<HrZone>, bpm: Int): Int {
+        if (zones.isEmpty()) return 1
+        val sorted = zones.sortedBy { it.index }
+        val containing = sorted.firstOrNull { bpm in it.low..it.high }
+        if (containing != null) return containing.index
+        if (bpm < sorted.first().low) return sorted.first().index
+        if (bpm > sorted.last().high) return sorted.last().index
+        // Defensive fallback for a gap in an unvalidated list: use the last zone
+        // whose lower bound is not above the value.
+        return sorted.lastOrNull { it.low <= bpm }?.index ?: sorted.first().index
+    }
+}
+
+fun List<HrZone>.zoneFor(bpm: Int): Int = Zones.zoneFor(this, bpm)
+
+fun AppSettings.toAlertConfig(): AlertConfig = AlertConfig(
+    voiceEnabled = voiceEnabled,
+    vibrationEnabled = vibrationEnabled,
+    repeatIntervalMs = repeatIntervalMs,
+    kmSplitsEnabled = kmSplitsEnabled,
+)
