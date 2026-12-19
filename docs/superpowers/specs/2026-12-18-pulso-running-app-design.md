@@ -146,8 +146,12 @@ corrida libre solo registra. La pantalla de configuración muestra un resumen de
 objetivos activos y los botones para quitarlos. La zona de FC mostrada siempre sale de
 las zonas configuradas en Ajustes, independientemente del rango objetivo.
 
-Al terminar, el resumen indica qué objetivos se cumplieron (distancia alcanzada, tiempo
-dentro de rangos si aplica) y los totales.
+Al terminar, el resumen muestra los totales y el resultado de los objetivos: la
+distancia alcanzada y si se cumplió el objetivo de distancia (cumplido/no cumplido), y
+para cada rango de ritmo o FC el tiempo y porcentaje del tiempo activo dentro, por
+encima y por debajo del rango. Los rangos son una guía en vivo, no un examen: no hay
+veredicto cumple/no cumple para ritmo o FC. Esos tiempos dentro/encima/debajo se
+acumulan por sesión y por paso (sección 7.8).
 
 ### 7.2 Entrenamientos por intervalos
 
@@ -182,6 +186,13 @@ la acción «Saltar descanso» solo aparece durante un descanso. La sesión de i
 guarda una copia congelada de la secuencia (editar o borrar la plantilla no altera el
 historial).
 
+Al terminar el último paso de la secuencia —por cumplirse su tiempo/distancia o porque
+el usuario lo salta— la sesión se finaliza automáticamente, sin pedir confirmación: se
+anuncia «Entrenamiento completado», se guarda la sesión, se genera el TCX y se detienen
+GPS y BLE. La notificación cambia a «Entrenamiento guardado» y al tocarla se abre el
+resumen; si el celular estaba bloqueado, los datos ya quedaron guardados. Finalizar
+antes del final sí pide confirmación (secciones 7.3 y 7.7).
+
 Con este modelo se representan los ejemplos del usuario: calentamiento 12–15 min
 (elegir un valor, ej. 12 min); VO2 como bloque 4×3 min ritmo 5:50–6:05 con descanso 2
 min, control FC final 180–186, y enfriamiento 8–10 min; escaleras 8×(35 s RPE 7–8 +
@@ -206,16 +217,24 @@ hay objetivos globales adicionales para intervalos: los objetivos viven en cada 
 Idioma único: español. Estilo Material 3, alto contraste y números grandes, legibles
 al sol y con una mano. La pantalla de carrera no muestra mapa.
 
-1. **Inicio.** Estado de la banda (conectada / sin conectar; tocar lleva a Banda) y
+1. **Primer arranque (onboarding).** Se muestra solo la primera vez (o si se borran
+   los datos de la app). En una pantalla breve explica para qué se piden los permisos
+   y ofrece, con botones claros: dispositivos cercanos (Bluetooth), ubicación precisa
+   (en uso) y notificaciones; acceso a la exención de optimización de batería
+   (recomendado); y, opcional, «Conectar banda» (se puede omitir). «Empezar» lleva a
+   Inicio aunque falten permisos. Si algo se omite o se niega, Inicio muestra tarjetas
+   de estado y, al intentar iniciar sin permisos requeridos, se explica y se vuelven a
+   pedir; nunca se falla en silencio. Las mismas acciones están en Ajustes.
+2. **Inicio.** Estado de la banda (conectada / sin conectar; tocar lleva a Banda) y
    del GPS (permiso concedido o no). Botones principales «Correr libre» e
    «Intervalos». Entrenamientos recientes (3–5) y acceso a Historial y Ajustes.
-2. **Correr libre (configuración).** Campos opcionales de distancia, rango de ritmo y
+3. **Correr libre (configuración).** Campos opcionales de distancia, rango de ritmo y
    rango de FC, cada uno activable/editable/borrable; atajos simples (presets de
    distancia 5/10 km y "usar zona" para prellenar un rango de FC desde las zonas). Botón
    «Iniciar».
-3. **Intervalos.** Lista de plantillas + «Nueva plantilla». Editor de bloques (sección
+4. **Intervalos.** Lista de plantillas + «Nueva plantilla». Editor de bloques (sección
    7.2). Botón «Iniciar» en cada plantilla.
-4. **Entrenamiento activo.** Sin mapa. Contenido mínimo:
+5. **Entrenamiento activo.** Sin mapa. Contenido mínimo:
    - Avisos discretos de estado solo cuando algo falla (banda perdida, GPS sin señal).
    - FC actual enorme con la zona al lado (ej. «148 · Z2»), y estado del objetivo de FC
      cuando existe.
@@ -223,22 +242,25 @@ al sol y con una mano. La pantalla de carrera no muestra mapa.
    - En intervalos: tarjeta del paso actual («Serie 2 de 4», tiempo/distancia
      restante, objetivo, y «Siguiente: …»). En corrida libre: estado de objetivos
      activos (distancia restante/objetivo, indicador dentro/fuera de rango).
-   - Controles: Pausar/Reanudar grande; «Saltar» (termina el paso actual) y
-     «Finalizar» (con confirmación en pantalla; en intervalo pide confirmar si hay
-     datos). En pausa se congela el tiempo activo y se muestra claramente «PAUSADO».
+   - Controles: Pausar/Reanudar grande; «Finalizar», que siempre abre un diálogo de
+     confirmación («¿Finalizar y guardar el entrenamiento?»); en intervalos, «Saltar»
+     (termina el paso actual). En pausa se congela el tiempo activo y se muestra
+     claramente «PAUSADO».
    - No se exige tocar la pantalla para nada durante la corrida; todo lo esencial se
      anuncia por voz y se ve en la notificación.
-5. **Resumen.** Totales (tiempo activo, distancia, ritmo medio, FC media/máx), resultado
-   de objetivos/pasos, lista de splits por km, tarjeta de Strava (estado, botón
-   «Subir a Strava», reintentar si falló, abrir actividad si se subió) y «Exportar/
-   compartir TCX». «Listo» vuelve a Inicio.
-6. **Historial.** Lista de sesiones (fecha, tipo/plantilla, distancia, tiempo, FC
+6. **Resumen.** Totales (tiempo activo, distancia, ritmo medio, FC media/máx), resultado
+   de objetivos (distancia cumplida o no; tiempos y porcentajes dentro, encima y debajo
+   de cada rango de ritmo/FC) y de los pasos (ritmo medio, FC final y control de FC por
+   rep), lista de splits por km, tarjeta de Strava (estado, botón «Subir a Strava»,
+   reintentar si falló, abrir actividad si se subió) y «Exportar/compartir TCX».
+   «Listo» vuelve a Inicio.
+7. **Historial.** Lista de sesiones (fecha, tipo/plantilla, distancia, tiempo, FC
    media). Detalle con los mismos datos del resumen, exportar TCX y subir/reintentar
    Strava; borrar sesión con confirmación (nunca borrar automáticamente).
-7. **Banda.** Escanear, listar dispositivos HR con nombre y RSSI, conectar a uno,
+8. **Banda.** Escanear, listar dispositivos HR con nombre y RSSI, conectar a uno,
    recordarlo, desconectar/olvidar. Nota visible: «La banda acepta una sola conexión;
    cerrá otras apps (Strava, Wahoo, Coospo)». Estado y FC de prueba en vivo al conectar.
-8. **Ajustes.** Zonas de FC (tabla Z1–Z5 editable, validada ascendente y sin huecos ni
+9. **Ajustes.** Zonas de FC (tabla Z1–Z5 editable, validada ascendente y sin huecos ni
    solapamientos; por defecto Z1 90–139, Z2 140–152, Z3 153–165, Z4 166–178, Z5
    179–220; por debajo de Z1 se muestra Z1 y por encima de Z5 se muestra Z5). Alertas:
    voz sí/no, vibración sí/no, «repetir aviso mientras siga fuera» 30/60/120 s o nunca
@@ -258,9 +280,10 @@ formatear «5 minutos 50 segundos por kilómetro» o similar en vez de leer «5:
 **Reglas generales.**
 
 - Un solo hablante: las alertas se encolan y nunca se pisan. Los avisos de cambio de
-  paso, resultado de rep y objetivo cumplido son de prioridad alta y no se descartan;
-  las repeticiones de rango (mismo aviso mientras sigue fuera) se descartan si hay un
-  aviso de prioridad alta pendiente o sonando, o si pasaron menos de 3 s desde él.
+  paso, resultado de rep, objetivo cumplido y «Entrenamiento completado» son de
+  prioridad alta y no se descartan; las repeticiones de rango (mismo aviso mientras
+  sigue fuera) se descartan si hay un aviso de prioridad alta pendiente o sonando, o si
+  pasaron menos de 3 s desde él. Los splits son de prioridad normal (ver más abajo).
 - Cada aviso de rango/alerta lleva vibración con patrón distinto por tipo (alto, bajo,
   paso, objetivo); vibración y voz se pueden apagar por separado en Ajustes. La
   vibración no depende del foco de audio.
@@ -303,11 +326,15 @@ formatear «5 minutos 50 segundos por kilómetro» o similar en vez de leer «5:
 - Sin alerta por ir «por debajo»; la distancia es acumulativa. Al cruzar el objetivo se
   anuncia una vez «Objetivo cumplido: 5 kilómetros» y la UI lo marca; la sesión sigue
   hasta que el usuario finalice (no se auto-termina ni se auto-pausa).
-- Splits: si «avisos cada kilómetro» está activo, en cada múltiplo de 1000 m se
-  anuncia número de km, tiempo parcial, ritmo del parcial y FC actual si está fresca
-  (ej. «1 kilómetro, 6:05, FC 146»). Los splits también se guardan y se muestran en el
-  resumen. Si el objetivo de distancia cae cerca de un km, los dos avisos se combinan o
-  se ordenan sin pisarse.
+- Splits: si «avisos cada kilómetro» está activo, en cada múltiplo de 1000 m de
+  distancia acumulada se anuncia número de km, tiempo parcial, ritmo del parcial y FC
+  actual si está fresca (ej. «1 kilómetro, 6:05, FC 146»). Aplica tanto en corrida
+  libre como en intervalos, incluso durante descansos, siempre que haya distancia GPS
+  válida; los splits se guardan y se muestran en el resumen de cualquier sesión. El
+  aviso de split es de prioridad normal: si cae a ≤ 3 s de un aviso de paso, resultado
+  o meta, se combina con él o se omite la locución del split, pero el split igual se
+  registra. Si el objetivo de distancia cae cerca de un km, los dos avisos se combinan
+  o se ordenan sin pisarse.
 
 **Pasos de intervalo.**
 
@@ -325,8 +352,13 @@ formatear «5 minutos 50 segundos por kilómetro» o similar en vez de leer «5:
 - Pausar/reanudar: el paso, su tiempo restante y las alertas quedan en pausa; al
   reanudar se retoma el paso en el mismo punto. No se pierde la cuenta de repeticiones.
 - «Saltar» termina el paso actual y pasa al siguiente como si hubiera terminado; en un
-  descanso se usa para empezar antes la siguiente rep. Finalizar termina todo y guarda
-  lo registrado.
+  descanso se usa para empezar antes la siguiente rep. Si se salta el último paso se
+  aplica la finalización automática de 7.2.
+- Al cumplirse el último paso (o al saltarlo) la sesión se finaliza sola: se anuncia
+  «Entrenamiento completado», se guarda, se genera el TCX y se detienen GPS y BLE, sin
+  pedir confirmación. «Finalizar» antes del final pide confirmación y guarda lo
+  registrado. La notificación final «Entrenamiento guardado» abre el resumen al
+  tocarla; si el celular está bloqueado, los datos ya están a salvo.
 
 ### 7.5 Banda BLE (H808S)
 
@@ -385,9 +417,13 @@ formatear «5 minutos 50 segundos por kilómetro» o similar en vez de leer «5:
 - Notificación persistente y silenciosa (canal de importancia baja, sin sonido propio
   para no competir con los avisos): muestra estado y métricas básicas, con acciones
   «Pausar»/«Reanudar» y «Finalizar»; durante un descanso, además «Saltar descanso».
-  Las acciones se atienden en el servicio vía PendingIntent, funcionan con pantalla
-  bloqueada. Se actualiza como máximo ~1 vez por segundo (respetando el throttling del
-  sistema).
+  «Pausar»/«Reanudar» y «Saltar descanso» se atienden directo en el servicio vía
+  PendingIntent y funcionan con pantalla bloqueada. «Finalizar» no cierra la sesión
+  desde la notificación: abre la Activity en el diálogo de confirmación (si el equipo
+  está bloqueado, el sistema pide desbloquear antes), para evitar cortes accidentales.
+  La notificación se actualiza como máximo ~1 vez por segundo (respetando el throttling
+  del sistema). Al finalizar, se reemplaza por la notificación final no ongoing
+  «Entrenamiento guardado», que abre el resumen.
 - Si el sistema mata el proceso: `START_STICKY` + estado de sesión activa persistido en
   Room. Al reiniciarse el servicio con una sesión activa, retoma el estado
   (corriendo/pausada), reengancha GPS/BLE y sigue grabando; no se pierde más que los
@@ -404,8 +440,10 @@ formatear «5 minutos 50 segundos por kilómetro» o similar en vez de leer «5:
 - Room: `WorkoutTemplate` + `WorkoutBlock`, `Session`, `SessionStep` (secuencia
   congelada y resultado por paso), `TrackPoint`. La sesión guarda modo (libre/
   intervalos), nombre, inicio/fin UTC, tiempos (activo y pausado), distancia total,
-  FC media/máx, ritmo medio, objetivos de corrida libre, estado de objetivos, estado de
-  subida a Strava y ruta del TCX.
+  FC media/máx, ritmo medio, objetivos de corrida libre, estado del objetivo de
+  distancia, tiempos dentro/encima/debajo de cada rango de ritmo o FC (en la sesión y
+  en cada paso), resultados por paso (ritmo medio, FC final, resultado del control de
+  FC final), splits por km, estado de subida a Strava y ruta del TCX.
 - El historial lista todas las sesiones finalizadas; nunca se borra nada
   automáticamente. Borrar una sesión elimina sus puntos y su TCX asociado tras
   confirmación. Datos y tokens viven solo en el dispositivo.
@@ -464,10 +502,9 @@ puede regenerar desde el historial.
 - Zonas por defecto: Z1 90–139, Z2 140–152, Z3 153–165, Z4 166–178, Z5 179–220.
   Editables con validación de orden, sin huecos ni solapamientos; los cambios afectan
   la etiqueta de zona mostrada, no reescriben sesiones pasadas.
-- Textos de voz: español neutro con voseo costarricense en los imperativos («Bajá»,
-  «Subí», «Salí»)? **Decisión:** usar formas neutras simples («baja el ritmo», «sube el
-  ritmo») o voseo; el constructor elige una forma consistente y el usuario la ajusta
-  al probar. Los mensajes de ejemplo de 7.4 son orientativos.
+- Textos de voz: español claro y corto; el constructor elige una forma consistente
+  (tuteo neutro o voseo) y el usuario la ajusta al probar. Los mensajes de ejemplo de
+  7.4 son orientativos.
 - El formato de ritmo en pantalla es `m:ss` por km; distancias en km con 2 decimales
   (metros durante pasos por distancia); tiempo en `h:mm:ss` o `m:ss`.
 
@@ -478,12 +515,17 @@ puede regenerar desde el historial.
 - Parser BLE: formato 8 bits y 16 bits, valores inválidos.
 - Motor de alertas con reloj simulado: confirmación, histéresis, rearme, repetición,
   cooldown, ausencia de alertas con dato viejo, prioridades/descarte de repetidos,
-  rangos de FC y ritmo, objetivo de distancia una sola vez, splits.
+  rangos de FC y ritmo, objetivo de distancia una sola vez, splits en corrida libre y en
+  intervalos (también en descansos, con prioridad y sin duplicar), «Entrenamiento
+  completado» y finalización automática al cumplir o saltar el último paso.
 - Ritmo suavizado 15 s y filtros de GPS (precisión, saltos, huecos, pausa/reanudación,
   Haversine).
 - Aplanado y avance de intervalos: repeticiones, descanso entre reps y no tras la
   última, tiempo vs distancia, RPE sin alertas, saltar, pausa/reanudar, finalizar
-  anticipado, control de FC final.
+  anticipado, control de FC final, finalización automática del último paso.
+- Resumen: tiempos y porcentajes dentro/encima/debajo de rangos por sesión y por paso,
+  sin veredicto cumple/no cumple para ritmo/FC; distancia objetivo como cumplida/no
+  cumplida; splits en ambos modos.
 - TCX: XML válido contra esquema/estructura esperada, timestamps, FC, posiciones,
   distancia, medias, sesión con y sin pausas/FC.
 - Strava: parseo de respuestas de upload/polling/errores y refresh de token contra un
@@ -501,8 +543,11 @@ puede regenerar desde el historial.
   con pantalla bloqueada y YouTube Music sonando; confirmar que se oyen los avisos, que
   la música baja sin pausarse (o aplicar el plan de mitigación R1), que vibra, que se
   graba el track completo ~10+ min con pantalla apagada, que pausar/reanudar no suma
-  tiempo/distancia, que una rutina de intervalos avanza y anuncia sola, y que el TCX
-  sube a Strava y aparece con distancia, ritmo, FC y mapa.
+  tiempo/distancia, que una rutina de intervalos avanza y se anuncia sola y al terminar
+  el último paso queda guardada sin tocar el teléfono, que «Finalizar» en la
+  notificación abre la confirmación en vez de cerrar directo, y que el TCX sube a
+  Strava y aparece con distancia, ritmo, FC y mapa. También se prueba el onboarding en
+  un primer arranque limpio.
 - Pruebas de calle con el protocolo del usuario: apagar pantalla, bloquear, usar
   auriculares si aplica, y revisar la actividad en Strava.
 
@@ -517,7 +562,9 @@ puede regenerar desde el historial.
 5. Los avisos de FC/ritmo respetan confirmación, histéresis, anti-repetición y no
    suenan en pausa ni con sensor perdido; el objetivo de distancia se anuncia una vez.
 6. Se pueden crear y ejecutar plantillas de intervalos como los ejemplos del usuario,
-   con avance automático, anuncios de paso/resultado y salto manual.
+   con avance automático, anuncios de paso/resultado y salto manual; al cumplirse (o
+   saltarse) el último paso la sesión se guarda sola y se anuncia «Entrenamiento
+   completado».
 7. Al finalizar se genera un TCX válido, exportable, y la subida a Strava crea una
    actividad con distancia, ritmo, FC y mapa.
 8. Historial y ajustes persisten tras cerrar y reabrir la app.
@@ -565,7 +612,8 @@ puede regenerar desde el historial.
 4. Sin mapa en vivo (decidido por el usuario); pantalla con FC, zona, ritmo,
    distancia, tiempo + estado de paso/objetivo y controles.
 5. Corrida libre: ritmo y FC alertan en ambos sentidos (rápido/lento, alto/bajo);
-   distancia solo anuncia splits y objetivo cumplido; la sesión no se auto-termina.
+   distancia solo anuncia splits y objetivo cumplido; la corrida libre no se
+   auto-termina al cumplir la distancia (se finaliza a mano).
 6. Valores de histéresis/confirmación/suavizado (3 bpm/3 s, 5 s/km, 8 s, ventana
    15 s, repetición 60 s configurable, cooldown 20 s) y zona por defecto.
 7. El descanso se intercala entre reps y no se ejecuta después de la última.
@@ -577,6 +625,21 @@ puede regenerar desde el historial.
 11. El tiempo mostrado y los totales son tiempo activo; el Lap del TCX usa transcurrido
     real entre puntos.
 12. Se permite iniciar sin banda conectada, con aviso; objetivos de FC inactivos.
+13. Intervalos: al cumplirse (por tiempo/distancia) o al saltar el último paso, la
+    sesión se finaliza automáticamente, se anuncia «Entrenamiento completado», se
+    guarda y se genera el TCX, sin confirmación. «Finalizar» antes del final, o en
+    corrida libre, siempre pide confirmación.
+14. Veredicto de objetivos: la distancia tiene cumplido/no cumplido; los rangos de
+    ritmo y FC no tienen veredicto, solo tiempo y porcentaje dentro/encima/debajo (por
+    sesión y por paso).
+15. Splits por km: aplican en corrida libre e intervalos, también durante descansos;
+    son de prioridad normal frente a avisos de paso/resultado/meta y se guardan siempre.
+16. Acción «Finalizar» en la notificación: abre la app en el diálogo de confirmación
+    (pide desbloqueo si el equipo está bloqueado), no finaliza directo. «Pausar/
+    Reanudar» y «Saltar descanso» sí actúan directo.
+17. Onboarding de primer arranque: una pantalla breve de permisos + exención de batería
+    + conectar banda opcional; «Empezar» lleva a Inicio aunque falte algo y desde
+    Inicio/Ajustes se guía para completarlo.
 
 ## 11. Lo que queda para el constructor
 
