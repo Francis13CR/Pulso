@@ -125,7 +125,9 @@ object WorkoutNotification {
             formatDuration(summary.activeTimeMs)
 
     fun shouldOfferSkipRest(snapshot: SessionSnapshot): Boolean =
-        snapshot.mode == SessionMode.INTERVAL && snapshot.activeStep?.kind == BlockType.REST
+        snapshot.status == SessionStatus.RUNNING &&
+            snapshot.mode == SessionMode.INTERVAL &&
+            snapshot.activeStep?.kind == BlockType.REST
 
     fun formatPace(secPerKm: Int?): String {
         if (secPerKm == null || secPerKm <= 0) return "--:--"

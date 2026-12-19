@@ -229,8 +229,14 @@ class WorkoutService : Service() {
         starting = true
         serviceScope.launch {
             try {
-                val existing = withContext(Dispatchers.IO) {
-                    runCatching { container.sessionRepository.loadActiveSession() }.getOrNull()
+                val existing = try {
+                    withContext(Dispatchers.IO) { container.sessionRepository.loadActiveSession() }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.e(TAG, "No se pudo comprobar si hay una sesión activa; no se inicia una nueva", e)
+                    abortStart()
+                    return@launch
                 }
                 if (existing != null) {
                     startRestoredSession(existing, readSettings())
@@ -342,8 +348,15 @@ class WorkoutService : Service() {
         restoring = true
         serviceScope.launch {
             try {
-                val record = withContext(Dispatchers.IO) {
-                    runCatching { container.sessionRepository.loadActiveSession() }.getOrNull()
+                val record = try {
+                    withContext(Dispatchers.IO) { container.sessionRepository.loadActiveSession() }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.e(TAG, "No se pudo leer la sesión activa para restaurar", e)
+                    stopForegroundCompat()
+                    stopSelf()
+                    return@launch
                 }
                 if (record == null) {
                     Log.i(TAG, "No hay una sesión activa para restaurar")

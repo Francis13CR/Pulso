@@ -172,6 +172,10 @@ class WorkoutNotificationTest {
             activeStep = activeStep(BlockType.WORK, "Serie 1 de 4"),
         )
         assertTrue(WorkoutNotification.shouldOfferSkipRest(rest))
+        assertFalse(
+            "La acción Saltar descanso no debe ofrecerse en pausa (el motor la ignora)",
+            WorkoutNotification.shouldOfferSkipRest(rest.copy(status = SessionStatus.PAUSED)),
+        )
         assertFalse(WorkoutNotification.shouldOfferSkipRest(work))
         assertFalse(WorkoutNotification.shouldOfferSkipRest(snapshot()))
         assertFalse(
@@ -225,7 +229,7 @@ class WorkoutNotificationTest {
     }
 
     @Test
-    fun pausedRestNotificationOffersResumeSkipAndFinish() {
+    fun pausedRestNotificationHidesSkipAndOffersResume() {
         val snapshot = snapshot(
             status = SessionStatus.PAUSED,
             mode = SessionMode.INTERVAL,
@@ -234,12 +238,32 @@ class WorkoutNotificationTest {
         )
         val notification = WorkoutNotification.buildActiveNotification(context, snapshot)
         val titles = notification.actions.map { it.title.toString() }
-        assertEquals(listOf("Reanudar", "Saltar descanso", "Finalizar"), titles)
+        assertEquals(listOf("Reanudar", "Finalizar"), titles)
 
         val resumeIntent = shadowOf(notification.actions[0].actionIntent).savedIntent
         assertEquals(WorkoutService.ACTION_RESUME, resumeIntent.action)
+        val finishIntent = shadowOf(notification.actions[1].actionIntent).savedIntent
+        assertEquals(MainActivity::class.java.name, finishIntent.component?.className)
+        assertTrue(finishIntent.getBooleanExtra(WorkoutService.EXTRA_OPEN_FINISH_CONFIRM, false))
+    }
+
+    @Test
+    fun runningRestNotificationOffersSkipRest() {
+        val snapshot = snapshot(
+            status = SessionStatus.RUNNING,
+            mode = SessionMode.INTERVAL,
+            title = "VO2 4x3",
+            activeStep = activeStep(BlockType.REST, "Descanso 1 de 4"),
+        )
+        val notification = WorkoutNotification.buildActiveNotification(context, snapshot)
+        val titles = notification.actions.map { it.title.toString() }
+        assertEquals(listOf("Pausar", "Saltar descanso", "Finalizar"), titles)
+
+        val pauseIntent = shadowOf(notification.actions[0].actionIntent).savedIntent
+        assertEquals(WorkoutService.ACTION_PAUSE, pauseIntent.action)
         val skipIntent = shadowOf(notification.actions[1].actionIntent).savedIntent
         assertEquals(WorkoutService.ACTION_SKIP, skipIntent.action)
+        assertEquals(WorkoutService::class.java.name, skipIntent.component?.className)
     }
 
     @Test
