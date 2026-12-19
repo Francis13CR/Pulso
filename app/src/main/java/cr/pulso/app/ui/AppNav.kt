@@ -31,9 +31,12 @@ import cr.pulso.app.core.model.AppSettings
 import cr.pulso.app.ui.band.BandScreen
 import cr.pulso.app.ui.common.PulsoTopBar
 import cr.pulso.app.ui.common.SecondaryButton
+import cr.pulso.app.ui.free.FreeRunSetupScreen
 import cr.pulso.app.ui.home.HomeScreen
 import cr.pulso.app.ui.onboarding.OnboardingScreen
 import cr.pulso.app.ui.settings.SettingsScreen
+import cr.pulso.app.ui.templates.TemplateEditorScreen
+import cr.pulso.app.ui.templates.TemplatesScreen
 
 /**
  * Navigation requests coming from outside the composable tree (Activity intents).
@@ -159,10 +162,32 @@ fun AppNav(
             )
         }
         composable(PulsoRoutes.FREE_SETUP) {
-            FreeRunSetupScreen(onBack = { navController.popBackStack() })
+            FreeRunSetupScreen(
+                container = container,
+                onBack = { navController.popBackStack() },
+                onStarted = {
+                    navController.navigate(PulsoRoutes.ACTIVE_RUN) {
+                        popUpTo(PulsoRoutes.HOME) { inclusive = false }
+                        launchSingleTop = true
+                    }
+                },
+            )
         }
         composable(PulsoRoutes.TEMPLATES) {
-            TemplatesScreen(onBack = { navController.popBackStack() })
+            TemplatesScreen(
+                container = container,
+                onBack = { navController.popBackStack() },
+                onNew = { navController.navigate(PulsoRoutes.templateEditor()) },
+                onEdit = { templateId ->
+                    navController.navigate(PulsoRoutes.templateEditor(templateId))
+                },
+                onStarted = {
+                    navController.navigate(PulsoRoutes.ACTIVE_RUN) {
+                        popUpTo(PulsoRoutes.HOME) { inclusive = false }
+                        launchSingleTop = true
+                    }
+                },
+            )
         }
         composable(
             route = PulsoRoutes.TEMPLATE_EDITOR,
@@ -176,8 +201,10 @@ fun AppNav(
             val templateId = entry.arguments?.getLong(PulsoRoutes.ARG_TEMPLATE_ID)
                 ?.takeIf { it > 0L }
             TemplateEditorScreen(
+                container = container,
                 templateId = templateId,
                 onBack = { navController.popBackStack() },
+                onSaved = { navController.popBackStack() },
             )
         }
         composable(PulsoRoutes.ACTIVE_RUN) {
@@ -272,25 +299,6 @@ private fun PlaceholderScreen(
             }
         }
     }
-}
-
-@Composable
-private fun FreeRunSetupScreen(onBack: () -> Unit) {
-    PlaceholderScreen(title = "Correr libre", onBack = onBack)
-}
-
-@Composable
-private fun TemplatesScreen(onBack: () -> Unit) {
-    PlaceholderScreen(title = "Intervalos", onBack = onBack)
-}
-
-@Composable
-private fun TemplateEditorScreen(templateId: Long?, onBack: () -> Unit) {
-    PlaceholderScreen(
-        title = if (templateId == null) "Nueva plantilla" else "Editar plantilla",
-        onBack = onBack,
-        detail = templateId?.let { "Plantilla $it" },
-    )
 }
 
 @Composable
