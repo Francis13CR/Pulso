@@ -214,6 +214,7 @@ fun AppNav(
             BandScreen(
                 bandManager = container.bandManager,
                 settingsRepository = container.settingsRepository,
+                appScope = container.appScope,
                 onBack = { navController.popBackStack() },
             )
         }

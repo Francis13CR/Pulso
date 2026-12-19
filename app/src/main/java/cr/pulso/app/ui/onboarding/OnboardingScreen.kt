@@ -1,5 +1,6 @@
 package cr.pulso.app.ui.onboarding
 
+import android.Manifest
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -35,13 +36,16 @@ import cr.pulso.app.data.bluetoothPermissions
 import cr.pulso.app.data.hasBluetoothPermissions
 import cr.pulso.app.data.hasLocationPermission
 import cr.pulso.app.data.hasNotificationPermission
+import cr.pulso.app.data.hasPreciseLocationPermission
 import cr.pulso.app.data.locationPermissions
 import cr.pulso.app.data.notificationPermissions
 import cr.pulso.app.ui.common.OutlinedSectionCard
 import cr.pulso.app.ui.common.PrimaryButton
 import cr.pulso.app.ui.common.PulsoTopBar
 import cr.pulso.app.ui.common.SecondaryButton
+import cr.pulso.app.ui.common.hasPermanentlyDenied
 import cr.pulso.app.ui.common.isIgnoringBatteryOptimizations
+import cr.pulso.app.ui.common.openAppDetailsSettings
 import cr.pulso.app.ui.common.openBatteryOptimizationSettings
 import cr.pulso.app.ui.common.rememberResumeTick
 import kotlinx.coroutines.launch
@@ -75,14 +79,18 @@ fun OnboardingScreen(
     val permissions = remember(resumeTick, localTick) {
         OnboardingPermissions(
             bluetooth = hasBluetoothPermissions(context),
-            location = hasLocationPermission(context),
+            location = hasPreciseLocationPermission(context),
             notifications = hasNotificationPermission(context),
             batteryExempt = isIgnoringBatteryOptimizations(context),
         )
     }
+    val coarseLocationOnly = remember(resumeTick, localTick) {
+        !hasPreciseLocationPermission(context) && hasLocationPermission(context)
+    }
 
     var feedback by remember { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }
+    var locationPermanentlyDenied by remember { mutableStateOf(false) }
 
     val bluetoothLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
@@ -98,10 +106,24 @@ fun OnboardingScreen(
         ActivityResultContracts.RequestMultiplePermissions(),
     ) { result ->
         localTick++
-        if (result.values.any { it }) {
+        val fineGranted = result[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            hasPreciseLocationPermission(context)
+        if (fineGranted) {
             feedback = null
+            locationPermanentlyDenied = false
         } else {
-            feedback = "No se concedió el permiso de ubicación. Puedes reintentarlo o continuar."
+            val coarseGranted = result[Manifest.permission.ACCESS_COARSE_LOCATION] == true ||
+                hasLocationPermission(context)
+            feedback = if (coarseGranted) {
+                "Se concedió ubicación aproximada, pero se necesita ubicación precisa para grabar tu ruta. " +
+                    "Puedes reintentarlo o activarla en Ajustes."
+            } else {
+                "No se concedió el permiso de ubicación. Puedes reintentarlo o continuar."
+            }
+            locationPermanentlyDenied = hasPermanentlyDenied(
+                context,
+                Manifest.permission.ACCESS_FINE_LOCATION,
+            )
         }
     }
     val notificationLauncher = rememberLauncherForActivityResult(
@@ -162,8 +184,27 @@ fun OnboardingScreen(
                 title = "Ubicación precisa",
                 description = "Para grabar tu ruta con GPS durante el entrenamiento (solo en uso).",
                 granted = permissions.location,
+                statusText = if (!permissions.location && coarseLocationOnly) "Aproximada" else null,
+                note = when {
+                    permissions.location -> null
+                    coarseLocationOnly && locationPermanentlyDenied ->
+                        "La ubicación aproximada no basta para grabar la ruta. El permiso preciso fue " +
+                            "denegado; actívalo en Ajustes del sistema."
+                    coarseLocationOnly ->
+                        "La ubicación aproximada no basta para grabar la ruta. Activa la ubicación precisa " +
+                            "en el diálogo del sistema."
+                    locationPermanentlyDenied ->
+                        "El permiso de ubicación precisa fue denegado. Actívalo en Ajustes del sistema."
+                    else -> null
+                },
                 buttonText = "Permitir ubicación precisa",
-                onRequest = { locationLauncher.launch(locationPermissions()) },
+                onRequest = {
+                    if (locationPermanentlyDenied) {
+                        openAppDetailsSettings(context)
+                    } else {
+                        locationLauncher.launch(locationPermissions())
+                    }
+                },
             )
 
             OnboardingPermissionCard(

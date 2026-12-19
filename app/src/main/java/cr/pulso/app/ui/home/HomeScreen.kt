@@ -43,6 +43,7 @@ import cr.pulso.app.data.SessionRepository
 import cr.pulso.app.data.SettingsRepository
 import cr.pulso.app.data.db.SessionEntity
 import cr.pulso.app.data.hasLocationPermission
+import cr.pulso.app.data.hasPreciseLocationPermission
 import cr.pulso.app.data.locationPermissions
 import cr.pulso.app.ui.common.PrimaryButton
 import cr.pulso.app.ui.common.PulsoTopBar
@@ -87,7 +88,10 @@ fun HomeScreen(
 
     val resumeTick = rememberResumeTick()
     var localTick by remember { mutableIntStateOf(0) }
-    val locationGranted = remember(resumeTick, localTick) { hasLocationPermission(context) }
+    val locationGranted = remember(resumeTick, localTick) { hasPreciseLocationPermission(context) }
+    val coarseLocationOnly = remember(resumeTick, localTick) {
+        !hasPreciseLocationPermission(context) && hasLocationPermission(context)
+    }
     var locationDeniedNote by remember { mutableStateOf(false) }
     var locationPermanentlyDenied by remember { mutableStateOf(false) }
 
@@ -95,7 +99,9 @@ fun HomeScreen(
         ActivityResultContracts.RequestMultiplePermissions(),
     ) { result ->
         localTick++
-        if (result.values.any { it }) {
+        val fineGranted = result[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            hasPreciseLocationPermission(context)
+        if (fineGranted) {
             locationDeniedNote = false
             locationPermanentlyDenied = false
         } else {
@@ -210,11 +216,16 @@ fun HomeScreen(
             item(key = "location-card") {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     StatusCard(
-                        title = if (locationGranted) "Ubicación lista" else "Ubicación sin permiso",
-                        subtitle = if (locationGranted) {
-                            "Permiso de GPS concedido para grabar tu ruta."
-                        } else {
-                            "Toca para permitir el acceso a la ubicación."
+                        title = when {
+                            locationGranted -> "Ubicación lista"
+                            coarseLocationOnly -> "Ubicación aproximada"
+                            else -> "Ubicación sin permiso"
+                        },
+                        subtitle = when {
+                            locationGranted -> "Permiso de GPS concedido para grabar tu ruta."
+                            coarseLocationOnly ->
+                                "La ubicación aproximada no basta para grabar tu ruta. Toca para permitir la precisa."
+                            else -> "Toca para permitir el acceso a la ubicación."
                         },
                         onClick = {
                             if (locationGranted || locationPermanentlyDenied) {
@@ -234,10 +245,15 @@ fun HomeScreen(
                             MaterialTheme.colorScheme.onErrorContainer
                         },
                     )
-                    if (locationDeniedNote && !locationGranted) {
+                    if (!locationGranted && (locationDeniedNote || coarseLocationOnly)) {
                         Text(
-                            text = "No se concedió el permiso de ubicación. Puedes reintentar desde la " +
-                                "tarjeta o activarlo en los ajustes del sistema.",
+                            text = if (coarseLocationOnly) {
+                                "Se concedió ubicación aproximada, pero se necesita ubicación precisa para " +
+                                    "grabar la ruta. Puedes reintentar desde la tarjeta o activarla en los ajustes."
+                            } else {
+                                "No se concedió el permiso de ubicación. Puedes reintentar desde la " +
+                                    "tarjeta o activarlo en los ajustes del sistema."
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.error,
                             modifier = Modifier.padding(horizontal = 4.dp),

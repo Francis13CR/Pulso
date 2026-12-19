@@ -55,6 +55,7 @@ import cr.pulso.app.data.bluetoothPermissions
 import cr.pulso.app.data.hasBluetoothPermissions
 import cr.pulso.app.data.hasLocationPermission
 import cr.pulso.app.data.hasNotificationPermission
+import cr.pulso.app.data.hasPreciseLocationPermission
 import cr.pulso.app.data.locationPermissions
 import cr.pulso.app.data.notificationPermissions
 import cr.pulso.app.ui.common.NumberField
@@ -590,7 +591,10 @@ private fun PermissionsSection(container: AppContainer) {
     val context = LocalContext.current
     val resumeTick = rememberResumeTick()
     var localTick by remember { mutableIntStateOf(0) }
-    val locationGranted = remember(resumeTick, localTick) { hasLocationPermission(context) }
+    val locationGranted = remember(resumeTick, localTick) { hasPreciseLocationPermission(context) }
+    val coarseLocationOnly = remember(resumeTick, localTick) {
+        !hasPreciseLocationPermission(context) && hasLocationPermission(context)
+    }
     val bluetoothGranted = remember(resumeTick, localTick) { hasBluetoothPermissions(context) }
     val notificationsGranted = remember(resumeTick, localTick) { hasNotificationPermission(context) }
     val batteryExempt = remember(resumeTick, localTick) { isIgnoringBatteryOptimizations(context) }
@@ -601,9 +605,11 @@ private fun PermissionsSection(container: AppContainer) {
 
     val locationLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
-    ) {
+    ) { result ->
         localTick++
-        if (hasLocationPermission(context)) {
+        val fineGranted = result[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            hasPreciseLocationPermission(context)
+        if (fineGranted) {
             locationPermanent = false
         } else {
             locationPermanent = hasPermanentlyDenied(
@@ -641,7 +647,11 @@ private fun PermissionsSection(container: AppContainer) {
         PermissionRow(
             title = "Ubicación precisa",
             granted = locationGranted,
-            status = if (locationGranted) "Concedido" else "Pendiente",
+            status = when {
+                locationGranted -> "Concedido"
+                coarseLocationOnly -> "Aproximada (falta precisa)"
+                else -> "Pendiente"
+            },
             actionText = if (locationGranted || locationPermanent) "Ajustes" else "Permitir",
             onAction = {
                 if (locationGranted || locationPermanent) {

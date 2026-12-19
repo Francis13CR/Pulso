@@ -28,7 +28,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -47,16 +46,91 @@ import cr.pulso.app.ui.common.OutlinedSectionCard
 import cr.pulso.app.ui.common.PrimaryButton
 import cr.pulso.app.ui.common.PulsoTopBar
 import cr.pulso.app.ui.common.SecondaryButton
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicLong
+
+/**
+ * App-scoped persistence for the selected band. Lives outside the BandScreen
+ * composition so leaving the screen mid-connection still saves the chosen device,
+ * and uses a generation token so «Olvidar banda» / a newer selection cannot be
+ * overwritten by a late coroutine or a late Connected event.
+ */
+private object BandSelectionPersistence {
+    private val generation = AtomicLong(0L)
+
+    fun persistSelection(
+        scope: CoroutineScope,
+        repository: SettingsRepository,
+        address: String,
+        deviceName: String?,
+    ) {
+        val targetAddress = address.trim()
+        if (targetAddress.isEmpty()) return
+        val token = generation.incrementAndGet()
+        scope.launch {
+            runCatching {
+                repository.update { s ->
+                    if (generation.get() != token) return@update s
+                    val scannedName = deviceName?.trim()?.takeIf {
+                        it.isNotEmpty() && !it.equals(targetAddress, ignoreCase = true)
+                    }
+                    val sameAddressName = s.bandName?.takeIf {
+                        s.bandAddress.equals(targetAddress, ignoreCase = true)
+                    }
+                    s.copy(
+                        bandAddress = targetAddress,
+                        bandName = scannedName ?: sameAddressName,
+                    )
+                }
+            }
+        }
+    }
+
+    fun updateConnectedName(
+        scope: CoroutineScope,
+        repository: SettingsRepository,
+        address: String,
+        connectedName: String?,
+    ) {
+        val targetAddress = address.trim()
+        if (targetAddress.isEmpty()) return
+        val resolvedName = connectedName?.trim()?.takeIf {
+            it.isNotEmpty() && !it.equals(targetAddress, ignoreCase = true)
+        } ?: return
+        val token = generation.get()
+        scope.launch {
+            runCatching {
+                repository.update { s ->
+                    if (generation.get() != token) return@update s
+                    if (!s.bandAddress.equals(targetAddress, ignoreCase = true)) return@update s
+                    s.copy(bandName = resolvedName)
+                }
+            }
+        }
+    }
+
+    fun forget(
+        scope: CoroutineScope,
+        repository: SettingsRepository,
+    ) {
+        generation.incrementAndGet()
+        scope.launch {
+            runCatching {
+                repository.update { it.copy(bandAddress = null, bandName = null) }
+            }
+        }
+    }
+}
 
 @Composable
 fun BandScreen(
     bandManager: BandManager,
     settingsRepository: SettingsRepository,
+    appScope: CoroutineScope,
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val connection by bandManager.connection.collectAsStateWithLifecycle(
         initialValue = BandConnectionState.Disconnected,
     )
@@ -68,7 +142,6 @@ fun BandScreen(
     )
 
     var latestHr by remember { mutableStateOf<Int?>(null) }
-    var selectedDevice by remember { mutableStateOf<BandDevice?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(bandManager) {
@@ -78,41 +151,15 @@ fun BandScreen(
         if (connection !is BandConnectionState.Connected) {
             latestHr = null
         }
-    }
-
-    // Persist the chosen/connected device once the GATT connection is fully ready.
-    LaunchedEffect(connection) {
-        when (val current = connection) {
-            is BandConnectionState.Connected -> {
-                val pending = selectedDevice
-                val pendingMatches = pending != null &&
-                    pending.address.equals(current.address, ignoreCase = true)
-                val saved = runCatching { settingsRepository.current() }.getOrNull()
-                val savedMatches = saved?.bandAddress?.equals(current.address, ignoreCase = true) == true
-                if (pendingMatches || savedMatches) {
-                    val resolvedName = current.name?.takeIf { it.isNotBlank() }
-                        ?: pending?.name?.takeIf { it.isNotBlank() }
-                    val persisted = runCatching {
-                        settingsRepository.update { s ->
-                            val existingName = s.bandName?.takeIf {
-                                s.bandAddress.equals(current.address, ignoreCase = true)
-                            }
-                            val name = resolvedName
-                                ?.takeIf { !it.equals(current.address, ignoreCase = true) }
-                                ?: existingName
-                            s.copy(bandAddress = current.address, bandName = name)
-                        }
-                    }
-                    if (pendingMatches) selectedDevice = null
-                    if (persisted.isFailure) {
-                        message = "No se pudo guardar la banda seleccionada."
-                    }
-                }
-            }
-            is BandConnectionState.Error -> {
-                selectedDevice = null
-            }
-            else -> Unit
+        val current = connection
+        if (current is BandConnectionState.Connected) {
+            // Enrich the already-saved band with the GATT-resolved name when it matches.
+            BandSelectionPersistence.updateConnectedName(
+                scope = appScope,
+                repository = settingsRepository,
+                address = current.address,
+                connectedName = current.name,
+            )
         }
     }
 
@@ -146,8 +193,14 @@ fun BandScreen(
     }
 
     fun connectTo(device: BandDevice) {
-        selectedDevice = device
         message = null
+        // Save immediately via appScope so leaving the screen mid-connection keeps the band.
+        BandSelectionPersistence.persistSelection(
+            scope = appScope,
+            repository = settingsRepository,
+            address = device.address,
+            deviceName = device.name,
+        )
         runCatching { bandManager.connect(device.address) }
             .onFailure { message = it.message ?: "No se pudo conectar con la banda." }
     }
@@ -291,7 +344,6 @@ fun BandScreen(
                 SecondaryButton(
                     text = "Desconectar",
                     onClick = {
-                        selectedDevice = null
                         message = null
                         runCatching { bandManager.disconnect() }
                     },
@@ -303,14 +355,9 @@ fun BandScreen(
             SecondaryButton(
                 text = "Olvidar banda",
                 onClick = {
-                    selectedDevice = null
                     message = null
-                    scope.launch {
-                        runCatching { bandManager.disconnect() }
-                        runCatching {
-                            settingsRepository.update { it.copy(bandAddress = null, bandName = null) }
-                        }
-                    }
+                    runCatching { bandManager.disconnect() }
+                    BandSelectionPersistence.forget(appScope, settingsRepository)
                 },
                 enabled = canForget,
                 modifier = Modifier.fillMaxWidth(),

@@ -10,6 +10,10 @@ fun hasLocationPermission(context: Context): Boolean =
     isGranted(context, Manifest.permission.ACCESS_FINE_LOCATION) ||
         isGranted(context, Manifest.permission.ACCESS_COARSE_LOCATION)
 
+/** Precise location: only ACCESS_FINE_LOCATION counts (approximate/coarse-only is not enough for GPS tracking). */
+fun hasPreciseLocationPermission(context: Context): Boolean =
+    isGranted(context, Manifest.permission.ACCESS_FINE_LOCATION)
+
 fun hasBluetoothPermissions(context: Context): Boolean =
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
         isGranted(context, Manifest.permission.BLUETOOTH_SCAN) &&
