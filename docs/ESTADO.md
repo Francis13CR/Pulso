@@ -18,12 +18,15 @@ Actualizado: 2026-12-19
 - Alertas por voz (TTS en español) y vibración con confirmación, histéresis, anti-repetición (60 s configurable), splits por km y objetivo de distancia. La voz pide foco de audio con atenuación mientras habla.
 - Servicio en primer plano dueño de la sesión: notificación persistente con Pausar/Reanudar/Saltar descanso/Finalizar; «Finalizar» desde la notificación abre la confirmación en la app; guardado por checkpoint y restauración tras muerte de proceso; manejo de inicio encolado durante la finalización.
 - Datos 100 % locales (Room + DataStore): plantillas, sesiones, pasos, puntos de ruta y estado de subida; historial y detalle; exportación/comprensión de TCX mediante FileProvider.
-- Strava: OAuth 2.0 con servidor local de callback (`127.0.0.1`), estado aleatorio, canje/renovación de tokens, subida de TCX con reclamo atómico en base de datos, polling, reintento y recuperación de subidas atascadas.
+- Strava: OAuth 2.0 con servidor local de callback (`127.0.0.1`), estado aleatorio, canje/renovación de tokens, subida de TCX con reclamo atómico en base de datos, polling, reintento, recuperación de subidas atascadas y botón «Volver a subir» para sesiones ya subidas.
+- TCX válido según esquema (incluye `Calories` obligatorio) para que Strava importe las pulsaciones; se regenera desde el resumen y los puntos al exportar/subir.
+- Análisis inteligente opcional con OpenCode Go (`/chat/completions` OpenAI-compatible): API key local, modelo seleccionable de la lista de OpenCode Go, perfil opcional (edad, peso, altura, género) como contexto y análisis del resumen de la sesión sin enviar ruta ni ubicación.
+- Perfil e IA en Ajustes; claves y perfil se guardan solo en DataStore privado.
 - Pantallas: onboarding/permisos, Inicio, Banda, Ajustes, Correr libre, plantillas y editor, carrera activa, resumen, historial y detalle.
 
 ## Verificación automatizada
 
-- `./gradlew testDebugUnitTest`: **264 tests JVM en verde** (0 fallos, 0 errores, 0 omitidos). Incluye motor de sesión, alertas, GPS/ritmo, parser BLE, TCX, Strava (MockWebServer + loopback real), Room/DataStore con Robolectric, uploader, conexión Strava, notificaciones y pruebas Robolectric del servicio (incluido el arranque encolado durante la finalización).
+- `./gradlew testDebugUnitTest`: **280 tests JVM en verde** (0 fallos, 0 errores, 0 omitidos). Incluye motor de sesión, alertas, GPS/ritmo, parser BLE, TCX, Strava (MockWebServer + loopback real), Room/DataStore con Robolectric, uploader, conexión Strava, notificaciones y pruebas Robolectric del servicio (incluido el arranque encolado durante la finalización).
 - `./gradlew assembleDebug`: compila correctamente. APK: `app/build/outputs/apk/debug/app-debug.apk`.
 - `connectedDebugAndroidTest`: sin fuentes instrumentadas propias (NO-SOURCE); la capa de datos se verifica con Robolectric en JVM.
 

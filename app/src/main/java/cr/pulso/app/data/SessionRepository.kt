@@ -190,17 +190,20 @@ class SessionRepository(private val db: PulsoDatabase) {
     /**
      * Atomically claims a session for upload, stamping it UPLOADING at [nowMs].
      * A persisted UPLOADING row is claimable only when its lastUpdatedAtMs is at
-     * least [staleUploadingMs] old.
+     * least [staleUploadingMs] old. An UPLOADED row is claimable only when
+     * [allowReupload] is true; claiming clears its activity id and upload error.
      */
     suspend fun claimUpload(
         sessionId: String,
         nowMs: Long = System.currentTimeMillis(),
         staleUploadingMs: Long,
+        allowReupload: Boolean = false,
     ): Boolean = dao.claimUpload(
         sessionId = sessionId,
         uploading = UploadStatus.UPLOADING.name,
         nowMs = nowMs,
         staleBeforeMs = nowMs - staleUploadingMs,
+        allowReupload = if (allowReupload) 1 else 0,
     ) > 0
 
     /**

@@ -4,6 +4,7 @@ import android.app.Application
 import cr.pulso.app.alerts.AndroidSpeaker
 import cr.pulso.app.alerts.AndroidVibration
 import cr.pulso.app.alerts.Speaker
+import cr.pulso.app.ai.OpenCodeGoClient
 import cr.pulso.app.alerts.Vibration
 import cr.pulso.app.ble.AndroidBandManager
 import cr.pulso.app.ble.BandManager
@@ -33,6 +34,9 @@ class AppContainer(application: Application) {
     private val httpClient: OkHttpClient = OkHttpClient()
     val stravaAuth: StravaAuth = StravaAuth(httpClient)
     val stravaClient: StravaClient = StravaClient(httpClient)
+    val openCodeGoClient: OpenCodeGoClient = OpenCodeGoClient(
+        userAgent = "Pulso-Android/${BuildConfig.VERSION_NAME}",
+    )
 
     val bandManager: BandManager by lazy {
         AndroidBandManager(application, appScope)

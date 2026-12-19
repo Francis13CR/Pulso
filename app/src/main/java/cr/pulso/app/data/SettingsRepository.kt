@@ -5,12 +5,15 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.doublePreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import cr.pulso.app.core.model.AppSettings
+import cr.pulso.app.core.model.DEFAULT_OPENCODE_GO_MODEL
 import cr.pulso.app.core.model.DEFAULT_ZONES
 import cr.pulso.app.core.model.HrZone
 import cr.pulso.app.core.model.Zones
@@ -39,6 +42,12 @@ private object PreferencesKeys {
     val STRAVA_ACCESS_TOKEN = stringPreferencesKey("strava_access_token")
     val STRAVA_REFRESH_TOKEN = stringPreferencesKey("strava_refresh_token")
     val STRAVA_EXPIRES_AT_SEC = longPreferencesKey("strava_expires_at_sec")
+    val AI_API_KEY = stringPreferencesKey("ai_api_key")
+    val AI_MODEL = stringPreferencesKey("ai_model")
+    val AGE_YEARS = intPreferencesKey("age_years")
+    val WEIGHT_KG = doublePreferencesKey("weight_kg")
+    val HEIGHT_CM = intPreferencesKey("height_cm")
+    val GENDER = stringPreferencesKey("gender")
     val ONBOARDING_DONE = booleanPreferencesKey("onboarding_done")
     val TEMPLATES_SEEDED = booleanPreferencesKey("templates_seeded")
 }
@@ -90,6 +99,12 @@ class SettingsRepository(
             stravaAccessToken = this[PreferencesKeys.STRAVA_ACCESS_TOKEN],
             stravaRefreshToken = this[PreferencesKeys.STRAVA_REFRESH_TOKEN],
             stravaExpiresAtSec = this[PreferencesKeys.STRAVA_EXPIRES_AT_SEC],
+            aiApiKey = this[PreferencesKeys.AI_API_KEY],
+            aiModel = this[PreferencesKeys.AI_MODEL] ?: DEFAULT_OPENCODE_GO_MODEL,
+            ageYears = this[PreferencesKeys.AGE_YEARS],
+            weightKg = this[PreferencesKeys.WEIGHT_KG],
+            heightCm = this[PreferencesKeys.HEIGHT_CM],
+            gender = this[PreferencesKeys.GENDER],
             onboardingDone = this[PreferencesKeys.ONBOARDING_DONE] ?: false,
             templatesSeeded = this[PreferencesKeys.TEMPLATES_SEEDED] ?: false,
         )
@@ -108,6 +123,12 @@ class SettingsRepository(
         writeNullable(PreferencesKeys.STRAVA_ACCESS_TOKEN, settings.stravaAccessToken)
         writeNullable(PreferencesKeys.STRAVA_REFRESH_TOKEN, settings.stravaRefreshToken)
         writeNullable(PreferencesKeys.STRAVA_EXPIRES_AT_SEC, settings.stravaExpiresAtSec)
+        writeNullable(PreferencesKeys.AI_API_KEY, settings.aiApiKey)
+        this[PreferencesKeys.AI_MODEL] = settings.aiModel
+        writeNullable(PreferencesKeys.AGE_YEARS, settings.ageYears)
+        writeNullable(PreferencesKeys.WEIGHT_KG, settings.weightKg)
+        writeNullable(PreferencesKeys.HEIGHT_CM, settings.heightCm)
+        writeNullable(PreferencesKeys.GENDER, settings.gender)
         this[PreferencesKeys.ONBOARDING_DONE] = settings.onboardingDone
         this[PreferencesKeys.TEMPLATES_SEEDED] = settings.templatesSeeded
     }

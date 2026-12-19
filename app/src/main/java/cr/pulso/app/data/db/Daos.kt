@@ -146,20 +146,23 @@ interface SessionDao {
 
     /**
      * Atomically claims the upload for [sessionId]: only sessions that are not
-     * UPLOADING/UPLOADED, or whose UPLOADING state is stale (lastUpdatedAtMs <=
-     * staleBeforeMs), can be claimed. Returns 1 when this caller owns the claim.
+     * UPLOADING/UPLOADED, whose UPLOADING state is stale (lastUpdatedAtMs <=
+     * staleBeforeMs), or an UPLOADED row when [allowReupload] is 1 can be claimed.
+     * Returns 1 when this caller owns the claim.
      */
     @Query(
         "UPDATE sessions SET uploadStatus = :uploading, stravaActivityId = NULL, " +
             "uploadError = NULL, lastUpdatedAtMs = :nowMs " +
             "WHERE id = :sessionId AND (uploadStatus NOT IN ('UPLOADING', 'UPLOADED') " +
-            "OR (uploadStatus = 'UPLOADING' AND lastUpdatedAtMs <= :staleBeforeMs))",
+            "OR (uploadStatus = 'UPLOADING' AND lastUpdatedAtMs <= :staleBeforeMs) " +
+            "OR (uploadStatus = 'UPLOADED' AND :allowReupload = 1))",
     )
     suspend fun claimUpload(
         sessionId: String,
         uploading: String,
         nowMs: Long,
         staleBeforeMs: Long,
+        allowReupload: Int,
     ): Int
 
     /**

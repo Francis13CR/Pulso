@@ -223,7 +223,7 @@ fun SessionSummaryContent(
 
     val canUseSummaryActions = detail.hasSummaryForActions()
 
-    val startUpload: () -> Unit = {
+    val startUpload: (Boolean) -> Unit = { allowReupload ->
         if (canUseSummaryActions && !uploading) {
             uploading = true
             actionMessage = null
@@ -232,7 +232,7 @@ fun SessionSummaryContent(
             // strand the session in UPLOADING. The DB row update refreshes the UI via
             // the history flow observed by the screen.
             container.appScope.launch {
-                val outcome = uploader.upload(sessionId)
+                val outcome = uploader.upload(sessionId, allowReupload = allowReupload)
                 withContext(Dispatchers.Main) {
                     uploading = false
                     actionMessage = when (outcome) {
@@ -311,7 +311,8 @@ fun SessionSummaryContent(
                 uploadInProgressStale = uploadInProgressStale,
                 errorDismissed = errorDismissed,
                 onDismissError = { errorDismissed = true },
-                onUpload = startUpload,
+                onUpload = { startUpload(false) },
+                onReupload = { startUpload(true) },
                 onOpenSettings = onOpenSettings,
                 onOpenActivity = { activityId ->
                     openExternalUrl(context, container.stravaClient.activityUrl(activityId))
@@ -333,6 +334,17 @@ fun SessionSummaryContent(
                     onClick = { if (!exporting) startExport() },
                     enabled = !exporting,
                     modifier = Modifier.fillMaxWidth(),
+                )
+            }
+
+            val currentSettings = settings
+            if (currentSettings != null) {
+                SectionTitle("Análisis con IA")
+                TrainingAnalysisSection(
+                    detail = detail,
+                    container = container,
+                    settings = currentSettings,
+                    onOpenSettings = onOpenSettings,
                 )
             }
         }
@@ -766,6 +778,7 @@ private fun StravaCard(
     errorDismissed: Boolean,
     onDismissError: () -> Unit,
     onUpload: () -> Unit,
+    onReupload: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenActivity: (Long) -> Unit,
 ) {
@@ -856,6 +869,18 @@ private fun StravaCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+                Text(
+                    text = "Si borraste la actividad anterior en Strava, puedes subirla de nuevo; " +
+                        "si sigue allá, Strava la marcará como duplicada.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                SecondaryButton(
+                    text = "Volver a subir",
+                    onClick = onReupload,
+                    enabled = !uploading,
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
             uploadStatus == UploadStatus.FAILED -> {
                 val errorText = detail.session.uploadError?.takeIf { it.isNotBlank() }

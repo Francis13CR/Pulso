@@ -802,6 +802,112 @@ class SessionUploaderTest {
     }
 
     @Test
+    fun reuploadUploadedSessionWithAllowReuploadUploadsNewActivity() = runBlocking {
+        val sessionId = "session-reupload-success"
+        createFinishedSessionWithTrackPoint(sessionId)
+        saveCredentials()
+        repository.updateUploadState(sessionId, UploadStatus.UPLOADED, 999L, null)
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                requests.add(request)
+                return when (request.path) {
+                    "/api/v3/uploads" -> MockResponse().setBody(
+                        """{"id":30,"status":"ready","activity_id":1234}""",
+                    )
+                    else -> defaultResponse(request)
+                }
+            }
+        }
+
+        val outcome = uploader().upload(sessionId, allowReupload = true)
+
+        assertEquals(UploadOutcome.Success(1234L), outcome)
+        val detail = repository.getSessionDetail(sessionId)!!
+        assertEquals(UploadStatus.UPLOADED.name, detail.session.uploadStatus)
+        assertEquals(1234L, detail.session.stravaActivityId)
+        assertNull(detail.session.uploadError)
+        assertEquals(1, requests.size)
+        val request = requests.single()
+        assertEquals("POST", request.method)
+        assertEquals("/api/v3/uploads", request.path)
+        val body = request.body.readUtf8()
+        assertTrue(body.contains("pulso-$sessionId"))
+        assertTrue(body.contains("<TrainingCenterDatabase"))
+    }
+
+    @Test
+    fun claimUploadWithAllowReuploadClaimsUploadedRowOnlyWhenEnabled() = runBlocking {
+        val sessionId = "claim-reupload"
+        createFinishedSession(sessionId)
+        val stale = SessionUploader.STALE_UPLOADING_MS
+        repository.updateUploadState(
+            sessionId,
+            UploadStatus.UPLOADED,
+            999L,
+            "old error",
+            nowMs = nowMs,
+        )
+
+        assertFalse(repository.claimUpload(sessionId, nowMs = nowMs + stale, staleUploadingMs = stale))
+        val untouched = repository.getSessionDetail(sessionId)!!.session
+        assertEquals(UploadStatus.UPLOADED.name, untouched.uploadStatus)
+        assertEquals(999L, untouched.stravaActivityId)
+        assertEquals("old error", untouched.uploadError)
+        assertEquals(nowMs, untouched.lastUpdatedAtMs)
+
+        assertTrue(
+            repository.claimUpload(
+                sessionId,
+                nowMs = nowMs + stale,
+                staleUploadingMs = stale,
+                allowReupload = true,
+            ),
+        )
+        val claimed = repository.getSessionDetail(sessionId)!!.session
+        assertEquals(UploadStatus.UPLOADING.name, claimed.uploadStatus)
+        assertNull(claimed.stravaActivityId)
+        assertNull(claimed.uploadError)
+        assertEquals(nowMs + stale, claimed.lastUpdatedAtMs)
+        // The freshly claimed UPLOADING row cannot be claimed again immediately.
+        assertFalse(
+            repository.claimUpload(
+                sessionId,
+                nowMs = nowMs + stale + 1L,
+                staleUploadingMs = stale,
+                allowReupload = true,
+            ),
+        )
+    }
+
+    @Test
+    fun reuploadDuplicateResponseMarksFailedWithInformativeMessage() = runBlocking {
+        val sessionId = "session-reupload-duplicate"
+        createFinishedSession(sessionId)
+        saveCredentials()
+        repository.updateUploadState(sessionId, UploadStatus.UPLOADED, 999L, null)
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                requests.add(request)
+                return MockResponse().setBody(
+                    """{"id":12,"error":"duplicate of activity 123","status":"error"}""",
+                )
+            }
+        }
+
+        val outcome = uploader().upload(sessionId, allowReupload = true)
+
+        assertEquals(
+            UploadOutcome.Error("Strava dijo que esta actividad ya estaba subida.", duplicate = true),
+            outcome,
+        )
+        val detail = repository.getSessionDetail(sessionId)!!
+        assertEquals(UploadStatus.FAILED.name, detail.session.uploadStatus)
+        assertNull(detail.session.stravaActivityId)
+        assertEquals("Strava dijo que esta actividad ya estaba subida.", detail.session.uploadError)
+        assertEquals(1, requests.size)
+    }
+
+    @Test
     fun alreadyUploadedWithoutActivityIdReturnsErrorWithoutNetwork() = runBlocking {
         val sessionId = "session-uploaded-no-id"
         createFinishedSession(sessionId)

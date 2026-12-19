@@ -3,7 +3,7 @@
 [![Licencia: MIT](https://img.shields.io/badge/Licencia-MIT-yellow.svg)](LICENSE)
 ![Android](https://img.shields.io/badge/Android-8%2B-3DDC84?logo=android&logoColor=white)
 ![Kotlin](https://img.shields.io/badge/Kotlin-2.2-7F52FF?logo=kotlin&logoColor=white)
-![Pruebas](https://img.shields.io/badge/pruebas-264%20JVM%20en%20verde-brightgreen)
+![Pruebas](https://img.shields.io/badge/pruebas-280%20JVM%20en%20verde-brightgreen)
 
 **Aplicación Android de entrenamiento para correr que te avisa por voz y vibración cuando tu frecuencia cardíaca o tu ritmo se salen de la zona que planificaste.**
 
@@ -21,12 +21,13 @@ Además de la corrida libre con objetivos opcionales, permite armar entrenamient
 - **Registro GPS en segundo plano:** ritmo suavizado, distancia y tiempo activo; pausa y reanudación sin sumar tiempo ni distancia; sin mapa en vivo (el recorrido se ve luego en Strava).
 - **Pensada para pantalla bloqueada:** servicio en primer plano con notificación silenciosa y controles (Pausar/Reanudar, Saltar descanso, Finalizar); pensada para convivir con YouTube Music, atenuando la música solo mientras habla.
 - **Datos 100 % locales:** plantillas, sesiones, recorridos, ajustes y tokens de Strava se guardan en el dispositivo. No hay cuentas, backend ni nube propia.
-- **Exportación TCX y Strava:** exportá o compartí el TCX de cada sesión, o conectá tu propia app de API de Strava para subirla desde la app.
+- **Exportación TCX y Strava:** exportá o compartí el TCX de cada sesión, o conectá tu propia app de API de Strava para subirla desde la app. Las sesiones ya subidas tienen **«Volver a subir»** para reenviarlas (por ejemplo, tras corregir el TCX o si borraste la actividad anterior en Strava).
+- **Análisis inteligente con IA (OpenCode Go):** opcional; elegís el modelo de OpenCode Go y la app envía solo el resumen estructurado de la sesión (sin ruta ni ubicación) para obtener un análisis en español con puntos fuertes, oportunidades y sugerencias. Incluye un perfil opcional (edad, peso, altura y género) como contexto.
 - **Resumen e historial:** totales, resultados de objetivos y pasos, parciales por km, estado de subida y borrado de sesiones con su archivo TCX.
 
 ## Estado del proyecto
 
-Pulso está en **desarrollo activo** y ya es funcional para uso personal. La base está completa, compila y las **264 pruebas JVM pasan**. Se verificaron manualmente flujos de punta a punta en una tableta Android 14 y en un Motorola Edge 60 Fusion con Android 17, incluida una banda Coospo H808S real, GPS real, pausa/reanudación, avisos con la pantalla apagada, atenuación de YouTube Music, resumen y TCX con track y FC.
+Pulso está en **desarrollo activo** y ya es funcional para uso personal. La base está completa, compila y las **280 pruebas JVM pasan**. Se verificaron manualmente flujos de punta a punta en una tableta Android 14 y en un Motorola Edge 60 Fusion con Android 17, incluida una banda Coospo H808S real, GPS real, pausa/reanudación, avisos con la pantalla apagada, atenuación de YouTube Music, resumen y TCX con track y FC.
 
 Quedan pendientes de prueba con cuentas y condiciones reales: completar OAuth y una subida real a Strava con credenciales propias, una corrida larga al aire libre, corte y reconexión de la banda, restauración tras muerte de proceso y sesiones prolongadas con pantalla bloqueada. El detalle de lo verificado y lo pendiente está en [`docs/ESTADO.md`](docs/ESTADO.md) y la lista de pruebas de calle en [`docs/PRUEBAS_CAMPO.md`](docs/PRUEBAS_CAMPO.md).
 
@@ -48,7 +49,7 @@ Quedan pendientes de prueba con cuentas y condiciones reales: completar OAuth y 
 
 Hay un **APK de depuración** disponible en la sección de releases:
 
-- https://github.com/Francis13CR/Pulso/releases/tag/v0.1.1-pruebas
+- https://github.com/Francis13CR/Pulso/releases/tag/v0.1.2-pruebas
 
 Para instalarlo por adb:
 
@@ -120,6 +121,7 @@ La conexión usa tu propia aplicación de API de Strava; no hay credenciales com
 4. En Pulso abrí **Ajustes → Strava**, pegá el Client ID y el Client Secret, y tocá **Guardar Strava**.
 5. Tocá **Conectar Strava**. Se abrirá una pestaña de Chrome con la pantalla de autorización de Strava. Iniciá sesión si hace falta y tocá **Autorizar** (permiso `activity:write`). Strava redirige a `http://localhost:<puerto>/callback`, que la app escucha localmente; al completarse, los tokens se guardan en el almacenamiento privado de la app y el estado cambia a **Conectado**.
 6. Cuando termines un entrenamiento, en el **Resumen** o en el detalle del historial tocá **Subir a Strava**. La subida no es automática: la decidís vos. Cuando finaliza, aparece **Ver en Strava**, que abre la actividad en el navegador.
+7. Si ya estaba subida y querés reenviarla, tocá **Volver a subir**. Si la actividad anterior sigue en Strava, borrala primero: de lo contrario Strava la marcará como duplicada (la app te muestra el mensaje y podés reintentar).
 
 Notas:
 
@@ -129,11 +131,23 @@ Notas:
 - **Alternativa siempre disponible:** «Exportar/compartir TCX» guarda el archivo y abre el menú de compartir de Android; luego podés subirlo manualmente desde la web de Strava. Sirve como respaldo si OAuth o la API fallan.
 - Pulso no está afiliado a Strava; el uso de su API está sujeto a sus términos.
 
+## Análisis con IA (OpenCode Go, opcional)
+
+El resumen de cada entrenamiento puede analizarse con un modelo de **OpenCode Go**. La función es opcional y solo se ejecuta cuando tocás el botón: no se envía nada de forma automática.
+
+1. Obtené tu **API key personal de OpenCode Go** desde OpenCode Console (https://opencode.ai, sección de API keys; requiere tu cuenta/suscripción Go).
+2. En Pulso abrí **Ajustes → Análisis con IA**, pegá la API key y tocá **Actualizar modelos** para cargar la lista de modelos de OpenCode Go (o usá la lista incluida). Elegí el modelo que prefieras; por defecto queda `deepseek-v4.1-flash`.
+3. Opcionalmente completá tu **perfil** en la misma sección: edad, peso, altura y género. Se guarda solo en el teléfono y se incluye como contexto si está presente.
+4. Tocá **Guardar IA**. La API key, el modelo y el perfil quedan en el almacenamiento privado de la app.
+5. En el **Resumen** o en el **detalle de una sesión** aparece **Análisis con IA → Analizar entrenamiento**. La app envía únicamente el resumen estructurado (totales, objetivos, pasos, parciales, FC/ritmo, zonas y el perfil si lo cargaste), **sin coordenadas, ruta ni ubicación**, y muestra el análisis en español.
+
+El análisis puede contener errores y no sustituye consejo profesional. La conexión con OpenCode Go requiere internet solo en el momento de analizar; tu API key no se comparte con nadie más y no se incluye en el repositorio.
+
 ## Datos, privacidad y permisos
 
-- Las plantillas, sesiones, pasos, puntos de ruta, parciales y estado de subida se guardan localmente en **Room**; los ajustes y tokens en **DataStore**, dentro del almacenamiento privado de la app.
+- Las plantillas, sesiones, pasos, puntos de ruta, parciales y estado de subida se guardan localmente en **Room**; los ajustes, tokens de Strava, API key de OpenCode Go y perfil opcional en **DataStore**, dentro del almacenamiento privado de la app.
 - El **TCX** de cada sesión se escribe en `files/exports/<sesión>.tcx` dentro del almacenamiento privado. Se comparte mediante **FileProvider** y se regenera si el archivo falta.
-- No hay cuentas propias, backend, nube ni publicidad. No se envía información a ningún servidor salvo las peticiones que vos iniciás a Strava (autorización y subida).
+- No hay cuentas propias, backend, nube ni publicidad. Solo se envía información a servidores externos en las acciones que vos iniciás: autorización/subida a Strava y análisis con OpenCode Go (resumen de la sesión y perfil opcional, sin ruta ni ubicación).
 - La app no es un dispositivo médico ni reemplaza atención profesional; los datos de frecuencia cardíaca y ritmo son informativos.
 
 ## Limitaciones y alcance
@@ -148,7 +162,7 @@ Notas:
 Tecnologías: **Kotlin**, **Jetpack Compose (Material 3)**, corrutinas, **Room**, **DataStore**, `FusedLocationProviderClient`, Bluetooth LE nativo, `TextToSpeech`, `VibratorManager`, **OkHttp** y **kotlinx.serialization**. Un solo módulo `app`, `minSdk 26`, `compileSdk`/`targetSdk 35`.
 
 ```bash
-./gradlew testDebugUnitTest      # 264 pruebas JVM
+./gradlew testDebugUnitTest      # 280 pruebas JVM
 ./gradlew connectedDebugAndroidTest
 ./gradlew assembleDebug
 ```

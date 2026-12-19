@@ -18,6 +18,8 @@ data class AlertConfig(
     val kmSplitsEnabled: Boolean = true,
 )
 
+const val DEFAULT_OPENCODE_GO_MODEL = "deepseek-v4.1-flash"
+
 @Serializable
 data class HrZone(val index: Int, val low: Int, val high: Int)
 
@@ -35,6 +37,12 @@ data class AppSettings(
     val stravaAccessToken: String? = null,
     val stravaRefreshToken: String? = null,
     val stravaExpiresAtSec: Long? = null,
+    val aiApiKey: String? = null,
+    val aiModel: String = DEFAULT_OPENCODE_GO_MODEL,
+    val ageYears: Int? = null,
+    val weightKg: Double? = null,
+    val heightCm: Int? = null,
+    val gender: String? = null,
     val onboardingDone: Boolean = false,
     val templatesSeeded: Boolean = false,
 )

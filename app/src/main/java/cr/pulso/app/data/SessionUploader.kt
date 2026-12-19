@@ -40,14 +40,14 @@ class SessionUploader(
     private val clock: () -> Long = { System.currentTimeMillis() },
 ) {
 
-    suspend fun upload(sessionId: String): UploadOutcome {
+    suspend fun upload(sessionId: String, allowReupload: Boolean = false): UploadOutcome {
         val detail = sessionRepository.getSessionDetail(sessionId)
             ?: return UploadOutcome.Error(MISSING_SESSION_MESSAGE)
 
         val nowMs = clock()
         val status = parseStatus(detail.session.uploadStatus)
         when (status) {
-            UploadStatus.UPLOADED -> return uploadedResult(detail)
+            UploadStatus.UPLOADED -> if (!allowReupload) return uploadedResult(detail)
             UploadStatus.UPLOADING -> {
                 if (!isUploadInProgressStale(status, detail.session.lastUpdatedAtMs, nowMs)) {
                     return UploadOutcome.Error(IN_PROGRESS_MESSAGE)
@@ -63,6 +63,7 @@ class SessionUploader(
                 sessionId = sessionId,
                 nowMs = claimedAtMs,
                 staleUploadingMs = STALE_UPLOADING_MS,
+                allowReupload = allowReupload,
             )
         } catch (e: CancellationException) {
             throw e
@@ -80,8 +81,8 @@ class SessionUploader(
             }
             return when {
                 latest == null -> UploadOutcome.Error(MISSING_SESSION_MESSAGE)
-                parseStatus(latest.session.uploadStatus) == UploadStatus.UPLOADED ->
-                    uploadedResult(latest)
+                parseStatus(latest.session.uploadStatus) == UploadStatus.UPLOADED &&
+                    !allowReupload -> uploadedResult(latest)
                 else -> UploadOutcome.Error(IN_PROGRESS_MESSAGE)
             }
         }

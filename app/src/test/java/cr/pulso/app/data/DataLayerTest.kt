@@ -25,6 +25,7 @@ import cr.pulso.app.core.model.UploadStatus
 import cr.pulso.app.core.model.WorkoutBlock
 import cr.pulso.app.core.model.WorkoutTemplate
 import cr.pulso.app.core.model.AppSettings
+import cr.pulso.app.core.model.DEFAULT_OPENCODE_GO_MODEL
 import cr.pulso.app.core.model.DEFAULT_ZONES
 import cr.pulso.app.data.db.PulsoDatabase
 import cr.pulso.app.data.db.TrackPointEntity
@@ -771,6 +772,12 @@ class DataLayerTest {
         withTestSettings { repo ->
             assertEquals(AppSettings(), repo.current())
             assertEquals(AppSettings(), repo.settings.first())
+            assertNull(repo.current().aiApiKey)
+            assertEquals(DEFAULT_OPENCODE_GO_MODEL, repo.current().aiModel)
+            assertNull(repo.current().ageYears)
+            assertNull(repo.current().weightKg)
+            assertNull(repo.current().heightCm)
+            assertNull(repo.current().gender)
 
             val customZones = listOf(
                 HrZone(1, 80, 120),
@@ -793,6 +800,12 @@ class DataLayerTest {
                     stravaAccessToken = "access-token",
                     stravaRefreshToken = "refresh-token",
                     stravaExpiresAtSec = 1_800_000_000L,
+                    aiApiKey = "sk-test-key",
+                    aiModel = "deepseek-v4-pro",
+                    ageYears = 42,
+                    weightKg = 78.5,
+                    heightCm = 175,
+                    gender = "male",
                     onboardingDone = true,
                     templatesSeeded = true,
                 )
@@ -811,6 +824,12 @@ class DataLayerTest {
             assertEquals("access-token", loaded.stravaAccessToken)
             assertEquals("refresh-token", loaded.stravaRefreshToken)
             assertEquals(1_800_000_000L, loaded.stravaExpiresAtSec)
+            assertEquals("sk-test-key", loaded.aiApiKey)
+            assertEquals("deepseek-v4-pro", loaded.aiModel)
+            assertEquals(42, loaded.ageYears)
+            assertEquals(78.5, loaded.weightKg!!, 0.0)
+            assertEquals(175, loaded.heightCm)
+            assertEquals("male", loaded.gender)
             assertEquals(true, loaded.onboardingDone)
             assertEquals(true, loaded.templatesSeeded)
             assertEquals(loaded, repo.settings.first())
@@ -825,6 +844,11 @@ class DataLayerTest {
                     stravaAccessToken = null,
                     stravaRefreshToken = null,
                     stravaExpiresAtSec = null,
+                    aiApiKey = null,
+                    ageYears = null,
+                    weightKg = null,
+                    heightCm = null,
+                    gender = null,
                 )
             }
             val cleared = repo.current()
@@ -835,6 +859,12 @@ class DataLayerTest {
             assertNull(cleared.stravaAccessToken)
             assertNull(cleared.stravaRefreshToken)
             assertNull(cleared.stravaExpiresAtSec)
+            assertNull(cleared.aiApiKey)
+            assertEquals("deepseek-v4-pro", cleared.aiModel)
+            assertNull(cleared.ageYears)
+            assertNull(cleared.weightKg)
+            assertNull(cleared.heightCm)
+            assertNull(cleared.gender)
             // Other settings are preserved.
             assertEquals(customZones, cleared.zones)
             assertEquals(false, cleared.voiceEnabled)

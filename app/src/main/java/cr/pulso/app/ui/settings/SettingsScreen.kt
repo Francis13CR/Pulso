@@ -117,6 +117,9 @@ fun SettingsScreen(
                 SectionTitle("Strava")
                 StravaSettingsSection(container, current)
 
+                SectionTitle("Análisis con IA")
+                AiSettingsSection(container, current)
+
                 SectionTitle("Batería y permisos")
                 PermissionsSection(container)
 
