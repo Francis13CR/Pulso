@@ -33,6 +33,7 @@ fun rememberWorkoutServiceState(): StateFlow<ActiveRunState?> {
     val appContext = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     val state = remember { MutableStateFlow<ActiveRunState?>(null) }
+    val stateFlow = remember(state) { state.asStateFlow() }
 
     DisposableEffect(appContext) {
         var collectJob: Job? = null
@@ -69,5 +70,5 @@ fun rememberWorkoutServiceState(): StateFlow<ActiveRunState?> {
         }
     }
 
-    return state.asStateFlow()
+    return stateFlow
 }

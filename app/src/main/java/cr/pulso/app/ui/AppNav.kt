@@ -28,6 +28,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import cr.pulso.app.AppContainer
 import cr.pulso.app.core.model.AppSettings
+import cr.pulso.app.ui.active.ActiveRunScreen
 import cr.pulso.app.ui.band.BandScreen
 import cr.pulso.app.ui.common.PulsoTopBar
 import cr.pulso.app.ui.common.SecondaryButton
@@ -40,8 +41,9 @@ import cr.pulso.app.ui.templates.TemplatesScreen
 
 /**
  * Navigation requests coming from outside the composable tree (Activity intents).
- * Task 13 wires [OpenFinishConfirm] to the ActiveRun finish-confirmation dialog;
- * for now it opens the ActiveRun placeholder.
+ * [OpenSummary] is handled here for the final notification's content intent.
+ * [OpenFinishConfirm] opens ActiveRun and passes a pending confirmation request so
+ * the screen shows its «Finalizar» dialog.
  */
 sealed interface NavRequest {
     data class OpenSummary(val sessionId: String) : NavRequest
@@ -80,6 +82,7 @@ fun AppNav(
     onNavRequestHandled: () -> Unit = {},
 ) {
     var startDestination by rememberSaveable { mutableStateOf<String?>(null) }
+    var finishConfirmPending by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         if (startDestination == null) {
             val settings = runCatching { container.settingsRepository.current() }
@@ -115,8 +118,11 @@ fun AppNav(
                 onNavRequestHandled()
             }
             NavRequest.OpenFinishConfirm -> {
-                navController.navigate(PulsoRoutes.ACTIVE_RUN) {
-                    launchSingleTop = true
+                finishConfirmPending = true
+                if (navController.currentBackStackEntry?.destination?.route != PulsoRoutes.ACTIVE_RUN) {
+                    navController.navigate(PulsoRoutes.ACTIVE_RUN) {
+                        launchSingleTop = true
+                    }
                 }
                 onNavRequestHandled()
             }
@@ -208,7 +214,22 @@ fun AppNav(
             )
         }
         composable(PulsoRoutes.ACTIVE_RUN) {
-            ActiveRunScreen(onBack = { navController.popBackStack() })
+            ActiveRunScreen(
+                container = container,
+                finishConfirmRequested = finishConfirmPending,
+                onFinishConfirmHandled = { finishConfirmPending = false },
+                onFinished = { sessionId ->
+                    navController.navigate(PulsoRoutes.summary(sessionId)) {
+                        popUpTo(PulsoRoutes.ACTIVE_RUN) { inclusive = true }
+                        launchSingleTop = true
+                    }
+                },
+                onBack = {
+                    if (!navController.popBackStack(PulsoRoutes.HOME, inclusive = false)) {
+                        navController.navigate(PulsoRoutes.HOME) { launchSingleTop = true }
+                    }
+                },
+            )
         }
         composable(
             route = PulsoRoutes.SUMMARY,
@@ -256,7 +277,7 @@ fun AppNav(
     }
 }
 
-// ---------- Placeholders for Tasks 12-14 ----------
+// ---------- Placeholders for Task 14 ----------
 
 @Composable
 private fun PlaceholderScreen(
@@ -299,11 +320,6 @@ private fun PlaceholderScreen(
             }
         }
     }
-}
-
-@Composable
-private fun ActiveRunScreen(onBack: () -> Unit) {
-    PlaceholderScreen(title = "Entrenamiento", onBack = onBack)
 }
 
 @Composable
