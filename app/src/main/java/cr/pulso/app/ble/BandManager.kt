@@ -20,6 +20,7 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
 import android.os.ParcelUuid
+import android.util.Log
 import cr.pulso.app.data.hasBluetoothPermissions
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.BufferOverflow
@@ -42,6 +43,28 @@ data class HrSample(
     val bpm: Int,
 )
 
+data class BandInfo(
+    val batteryPercent: Int? = null,
+    val manufacturer: String? = null,
+    val model: String? = null,
+    val firmware: String? = null,
+    val hardware: String? = null,
+    val software: String? = null,
+)
+
+/** Pure parsers for optional standard BLE band characteristics (battery + device info). */
+object BandInfoParser {
+    fun batteryPercent(value: ByteArray?): Int? {
+        val raw = value?.firstOrNull()?.toInt()?.and(0xFF) ?: return null
+        return raw.takeIf { it in 0..100 }
+    }
+
+    fun text(value: ByteArray?): String? =
+        value?.toString(Charsets.UTF_8)
+            ?.trim { it.isWhitespace() || it == '\u0000' }
+            ?.takeIf { it.isNotEmpty() }
+}
+
 sealed interface BandConnectionState {
     data object Disconnected : BandConnectionState
     data object Scanning : BandConnectionState
@@ -61,6 +84,7 @@ interface BandManager {
     val scannedDevices: StateFlow<List<BandDevice>>
     val hrSamples: SharedFlow<HrSample>
     val events: SharedFlow<BandEvent>
+    val bandInfo: StateFlow<BandInfo?>
     fun startScan()
     fun stopScan()
     fun connect(address: String)
@@ -86,6 +110,9 @@ class AndroidBandManager(
     private val _scannedDevices = MutableStateFlow<List<BandDevice>>(emptyList())
     override val scannedDevices: StateFlow<List<BandDevice>> = _scannedDevices.asStateFlow()
 
+    private val _bandInfo = MutableStateFlow<BandInfo?>(null)
+    override val bandInfo: StateFlow<BandInfo?> = _bandInfo.asStateFlow()
+
     private val _hrSamples = MutableSharedFlow<HrSample>(
         extraBufferCapacity = 16,
         onBufferOverflow = BufferOverflow.DROP_OLDEST,
@@ -104,6 +131,7 @@ class AndroidBandManager(
     // All fields below are touched only on the bleThread's handler.
     private var activeGatt: BluetoothGatt? = null
     private var hrCharacteristic: BluetoothGattCharacteristic? = null
+    private val infoReadQueue = ArrayDeque<BluetoothGattCharacteristic>()
     private var scanCallback: ScanCallback? = null
     private var scanner: BluetoothLeScanner? = null
     private var scanning = false
@@ -148,6 +176,12 @@ class AndroidBandManager(
                 return
             }
             try {
+                Log.i(
+                    TAG,
+                    "GATT services: " + gatt.services.joinToString(" | ") { svc ->
+                        svc.uuid.toString() + "[" + svc.characteristics.joinToString(",") { it.uuid.toString() } + "]"
+                    },
+                )
                 val service = gatt.getService(HR_SERVICE_UUID)
                 if (service == null) {
                     failAndTeardown("La banda no ofrece el servicio de frecuencia cardíaca")
@@ -202,6 +236,25 @@ class AndroidBandManager(
             connectingAddress = null
             _connection.value = BandConnectionState.Connected(address, name)
             _events.tryEmit(BandEvent.Connected)
+            startBandInfoReads(gatt)
+        }
+
+        @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
+        override fun onCharacteristicRead(
+            gatt: BluetoothGatt,
+            characteristic: BluetoothGattCharacteristic,
+            status: Int,
+        ) {
+            handleCharacteristicRead(gatt, characteristic, characteristic.value, status)
+        }
+
+        override fun onCharacteristicRead(
+            gatt: BluetoothGatt,
+            characteristic: BluetoothGattCharacteristic,
+            value: ByteArray,
+            status: Int,
+        ) {
+            handleCharacteristicRead(gatt, characteristic, value, status)
         }
 
         @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
@@ -585,6 +638,85 @@ class AndroidBandManager(
         connectedAddress = null
         connectedName = null
         hrCharacteristic = null
+        infoReadQueue.clear()
+        _bandInfo.value = null
+    }
+
+    private fun startBandInfoReads(gatt: BluetoothGatt) {
+        infoReadQueue.clear()
+        val battery = try {
+            gatt.getService(BATTERY_SERVICE_UUID)?.getCharacteristic(BATTERY_LEVEL_UUID)
+        } catch (_: SecurityException) {
+            null
+        }
+        if (battery != null) infoReadQueue.addLast(battery)
+        val deviceInfo = try {
+            gatt.getService(DEVICE_INFO_SERVICE_UUID)
+        } catch (_: SecurityException) {
+            null
+        }
+        if (deviceInfo != null) {
+            for (uuid in DEVICE_INFO_READ_UUIDS) {
+                try {
+                    deviceInfo.getCharacteristic(uuid)?.let { infoReadQueue.addLast(it) }
+                } catch (_: SecurityException) {
+                    // Optional info: skip on permission errors.
+                }
+            }
+        }
+        readNextBandInfo(gatt)
+    }
+
+    private fun readNextBandInfo(gatt: BluetoothGatt) {
+        if (gatt !== activeGatt) {
+            infoReadQueue.clear()
+            return
+        }
+        val next = infoReadQueue.removeFirstOrNull() ?: return
+        val started = try {
+            @Suppress("DEPRECATION")
+            gatt.readCharacteristic(next)
+        } catch (_: SecurityException) {
+            false
+        } catch (_: Exception) {
+            false
+        }
+        if (!started) readNextBandInfo(gatt)
+    }
+
+    private fun handleCharacteristicRead(
+        gatt: BluetoothGatt,
+        characteristic: BluetoothGattCharacteristic,
+        value: ByteArray?,
+        status: Int,
+    ) {
+        if (gatt !== activeGatt) return
+        if (status == BluetoothGatt.GATT_SUCCESS) {
+            val current = _bandInfo.value ?: BandInfo()
+            val updated = when (characteristic.uuid) {
+                BATTERY_LEVEL_UUID -> current.copy(
+                    batteryPercent = BandInfoParser.batteryPercent(value) ?: current.batteryPercent,
+                )
+                MANUFACTURER_UUID -> current.copy(
+                    manufacturer = BandInfoParser.text(value) ?: current.manufacturer,
+                )
+                MODEL_UUID -> current.copy(
+                    model = BandInfoParser.text(value) ?: current.model,
+                )
+                FIRMWARE_UUID -> current.copy(
+                    firmware = BandInfoParser.text(value) ?: current.firmware,
+                )
+                HARDWARE_UUID -> current.copy(
+                    hardware = BandInfoParser.text(value) ?: current.hardware,
+                )
+                SOFTWARE_UUID -> current.copy(
+                    software = BandInfoParser.text(value) ?: current.software,
+                )
+                else -> current
+            }
+            _bandInfo.value = updated
+        }
+        readNextBandInfo(gatt)
     }
 
     private fun currentAdapter(): BluetoothAdapter? = try {
@@ -642,8 +774,24 @@ class AndroidBandManager(
     }
 
     private companion object {
+        const val TAG = "PulsoBle"
         val HR_SERVICE_UUID: UUID = UUID.fromString("0000180D-0000-1000-8000-00805F9B34FB")
         val HR_MEASUREMENT_UUID: UUID = UUID.fromString("00002A37-0000-1000-8000-00805F9B34FB")
         val CCCD_UUID: UUID = UUID.fromString("00002902-0000-1000-8000-00805F9B34FB")
+        val BATTERY_SERVICE_UUID: UUID = UUID.fromString("0000180F-0000-1000-8000-00805F9B34FB")
+        val BATTERY_LEVEL_UUID: UUID = UUID.fromString("00002A19-0000-1000-8000-00805F9B34FB")
+        val DEVICE_INFO_SERVICE_UUID: UUID = UUID.fromString("0000180A-0000-1000-8000-00805F9B34FB")
+        val MANUFACTURER_UUID: UUID = UUID.fromString("00002A29-0000-1000-8000-00805F9B34FB")
+        val MODEL_UUID: UUID = UUID.fromString("00002A24-0000-1000-8000-00805F9B34FB")
+        val FIRMWARE_UUID: UUID = UUID.fromString("00002A26-0000-1000-8000-00805F9B34FB")
+        val HARDWARE_UUID: UUID = UUID.fromString("00002A27-0000-1000-8000-00805F9B34FB")
+        val SOFTWARE_UUID: UUID = UUID.fromString("00002A28-0000-1000-8000-00805F9B34FB")
+        val DEVICE_INFO_READ_UUIDS: List<UUID> = listOf(
+            MANUFACTURER_UUID,
+            MODEL_UUID,
+            FIRMWARE_UUID,
+            HARDWARE_UUID,
+            SOFTWARE_UUID,
+        )
     }
 }

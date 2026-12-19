@@ -137,6 +137,9 @@ fun BandScreen(
     val devices by bandManager.scannedDevices.collectAsStateWithLifecycle(
         initialValue = emptyList(),
     )
+    val bandInfo by bandManager.bandInfo.collectAsStateWithLifecycle(
+        initialValue = null,
+    )
     val settings by settingsRepository.settings.collectAsStateWithLifecycle(
         initialValue = AppSettings(),
     )
@@ -276,6 +279,32 @@ fun BandScreen(
                     style = MaterialTheme.typography.headlineLarge,
                     fontWeight = FontWeight.Bold,
                 )
+                if (connection is BandConnectionState.Connected) {
+                    bandInfo?.batteryPercent?.let { battery ->
+                        Text(
+                            text = "Batería de la banda: $battery %",
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (battery <= 20) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
+                        )
+                    }
+                    val details = listOfNotNull(
+                        bandInfo?.manufacturer?.takeIf { it.isNotBlank() },
+                        bandInfo?.model?.takeIf { it.isNotBlank() },
+                        bandInfo?.firmware?.takeIf { it.isNotBlank() }?.let { "Firmware $it" },
+                    )
+                    if (details.isNotEmpty()) {
+                        Text(
+                            text = details.joinToString(" · "),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
             }
 
             if (connection is BandConnectionState.Scanning) {

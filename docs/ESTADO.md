@@ -11,7 +11,8 @@ Actualizado: 2026-12-19
 
 ## Qué está terminado
 
-- Conexión a la banda Coospo H808S por Bluetooth estándar de frecuencia cardíaca (`0x180D` / `0x2A37`) con reconexión mientras la sesión está activa.
+- Conexión a la banda Coospo H808S por Bluetooth estándar de frecuencia cardíaca (`0x180D` / `0x2A37`) con reconexión mientras la sesión está activa. Al conectar lee los servicios estándar de batería (`0x180F` / `0x2A19`) e información de dispositivo (`0x180A`: fabricante, modelo, firmware, hardware, software) cuando existen y los muestra en la pantalla Banda.
+- Servicios GATT verificados en la H808S real: `0x1800`, `0x1801`, `0x180D` (FC y ubicación del sensor), `0x180F` (batería), `0x180A` (información de dispositivo) y `0xFD00` (propietario). En la prueba mostró batería 100 % y «HRM808S · Firmware V1.0.4».
 - Grabación de ruta por GPS en segundo plano: ritmo suavizado, distancia y tiempo activo; pausa/reanudación sin sumar tiempo ni distancia; sin mapa en vivo.
 - Corrida libre con objetivos opcionales e independientes: distancia, rango de ritmo y rango de frecuencia cardíaca; zonas de FC configurables.
 - Intervalos a medida: bloques con repeticiones, trabajo y descanso entre reps (no después de la última), medidos por tiempo o distancia; objetivos de ritmo, FC o RPE; control opcional de FC al final de cada rep; avance automático, saltar y auto-finalización al terminar el último paso.
@@ -26,7 +27,7 @@ Actualizado: 2026-12-19
 
 ## Verificación automatizada
 
-- `./gradlew testDebugUnitTest`: **280 tests JVM en verde** (0 fallos, 0 errores, 0 omitidos). Incluye motor de sesión, alertas, GPS/ritmo, parser BLE, TCX, Strava (MockWebServer + loopback real), Room/DataStore con Robolectric, uploader, conexión Strava, notificaciones y pruebas Robolectric del servicio (incluido el arranque encolado durante la finalización).
+- `./gradlew testDebugUnitTest`: **282 tests JVM en verde** (0 fallos, 0 errores, 0 omitidos). Incluye motor de sesión, alertas, GPS/ritmo, parser BLE, TCX, Strava (MockWebServer + loopback real), Room/DataStore con Robolectric, uploader, conexión Strava, notificaciones y pruebas Robolectric del servicio (incluido el arranque encolado durante la finalización).
 - `./gradlew assembleDebug`: compila correctamente. APK: `app/build/outputs/apk/debug/app-debug.apk`.
 - `connectedDebugAndroidTest`: sin fuentes instrumentadas propias (NO-SOURCE); la capa de datos se verifica con Robolectric en JVM.
 
