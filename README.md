@@ -30,7 +30,7 @@ Además de la corrida libre con objetivos opcionales, permite armar entrenamient
 
 Pulso está en **desarrollo activo** y ya es funcional para uso personal. La base está completa, compila y las **282 pruebas JVM pasan**. Se verificaron manualmente flujos de punta a punta en una tableta Android 14 y en un Motorola Edge 60 Fusion con Android 17, incluida una banda Coospo H808S real, GPS real, pausa/reanudación, avisos con la pantalla apagada, atenuación de YouTube Music, resumen y TCX con track y FC.
 
-Quedan pendientes de prueba con cuentas y condiciones reales: completar OAuth y una subida real a Strava con credenciales propias, una corrida larga al aire libre, corte y reconexión de la banda, restauración tras muerte de proceso y sesiones prolongadas con pantalla bloqueada. El detalle de lo verificado y lo pendiente está en [`docs/ESTADO.md`](docs/ESTADO.md) y la lista de pruebas de calle en [`docs/PRUEBAS_CAMPO.md`](docs/PRUEBAS_CAMPO.md).
+Próximos pasos del proyecto: validar la subida real a Strava con cuentas propias, sumar más corridas al aire libre, probar la reconexión de la banda y la restauración tras muerte de proceso, y pulir la experiencia con sesiones largas y otros modelos de teléfono.
 
 ## Requisitos
 
@@ -170,11 +170,11 @@ Tecnologías: **Kotlin**, **Jetpack Compose (Material 3)**, corrutinas, **Room**
 
 Las pruebas JVM cubren parser BLE, motor de sesión y alertas, filtros de GPS y ritmo, TCX, Strava (MockWebServer y loopback real), capa de datos Room/DataStore con Robolectric, uploader, notificaciones y pruebas Robolectric del servicio. No hay pruebas instrumentadas propias (`connectedDebugAndroidTest` no tiene fuentes, NO-SOURCE); la interfaz y los flujos de hardware se verificaron manualmente con adb.
 
-Documentación del proyecto:
+Estructura del proyecto:
 
-- [`docs/ESTADO.md`](docs/ESTADO.md): estado actual, verificación en tableta y Moto, pendientes y cómo retomar el proyecto en otra máquina.
-- [`docs/PRUEBAS_CAMPO.md`](docs/PRUEBAS_CAMPO.md): lista de verificación para pruebas de calle con la banda y Strava.
-- [`docs/superpowers/`](docs/superpowers/): diseño de la aplicación y plan de implementación.
+- `app/src/main/java/cr/pulso/app/`: código de la aplicación (BLE, GPS, motor de sesión, datos, Strava, IA y pantallas Compose).
+- `app/src/test/java/cr/pulso/app/`: pruebas JVM del motor, datos, TCX, Strava, IA y servicios.
+- `README.md` y `LICENSE`: documentación y licencia MIT.
 
 ## Contribuciones
 
