@@ -1,33 +1,64 @@
 package cr.pulso.app.strava
 
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
+import okhttp3.ResponseBody
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okio.Buffer
+import okio.BufferedSource
+import okio.Source
+import okio.Timeout
+import okio.buffer
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import java.io.IOException
 import java.net.URLDecoder
 
 class StravaAuthTest {
 
     private lateinit var server: MockWebServer
+    private lateinit var baseUrl: String
     private lateinit var auth: StravaAuth
 
     @Before
     fun setUp() {
         server = MockWebServer()
         server.start()
-        val baseUrl = server.url("/").toString().trimEnd('/')
+        baseUrl = server.url("/").toString().trimEnd('/')
         auth = StravaAuth(
             http = OkHttpClient(),
             webBaseUrl = baseUrl,
             apiBaseUrl = "$baseUrl/api/v3",
         )
     }
+
+    private class FailingResponseBody : ResponseBody() {
+        override fun contentType() = "application/json".toMediaType()
+        override fun contentLength(): Long = 100L
+        override fun source(): BufferedSource = object : Source {
+            override fun read(sink: Buffer, byteCount: Long): Long =
+                throw IOException("connection reset")
+            override fun timeout(): Timeout = Timeout.NONE
+            override fun close() = Unit
+        }.buffer()
+    }
+
+    private fun bodyReadFailingClient(): OkHttpClient = OkHttpClient.Builder()
+        .addInterceptor { chain ->
+            val response = chain.proceed(chain.request())
+            val originalBody = response.body
+            response.newBuilder()
+                .body(FailingResponseBody())
+                .build()
+                .also { originalBody?.close() }
+        }
+        .build()
 
     @After
     fun tearDown() {
@@ -166,5 +197,41 @@ class StravaAuthTest {
         }
 
         assertTrue(error.message!!.contains("refresh_token"))
+    }
+
+    @Test
+    fun bodyReadFailureOnTokenSuccessResponseThrowsStravaException() {
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody("""{"access_token":"at-1","refresh_token":"rt-1","expires_at":1700000000}"""),
+        )
+        val failingAuth = StravaAuth(http = bodyReadFailingClient(), webBaseUrl = baseUrl)
+
+        val error = assertThrows(StravaException::class.java) {
+            failingAuth.exchangeCode("cid", "secret", "code-1")
+        }
+
+        assertTrue(error.message!!.contains("respuesta"))
+        assertTrue(error.message!!.contains("connection reset"))
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test
+    fun bodyReadFailureOnTokenErrorResponseThrowsStravaException() {
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(400)
+                .setBody("""{"message":"Bad Request"}"""),
+        )
+        val failingAuth = StravaAuth(http = bodyReadFailingClient(), webBaseUrl = baseUrl)
+
+        val error = assertThrows(StravaException::class.java) {
+            failingAuth.refresh("cid", "secret", "rt-1")
+        }
+
+        assertTrue(error.message!!.contains("respuesta"))
+        assertTrue(error.message!!.contains("connection reset"))
+        assertEquals(1, server.requestCount)
     }
 }

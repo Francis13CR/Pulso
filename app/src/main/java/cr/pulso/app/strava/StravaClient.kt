@@ -120,14 +120,19 @@ class StravaClient(
         } catch (e: IOException) {
             return CallResult.Error("No se pudo conectar con Strava al $action: ${e.message}")
         }
-        response.use { resp ->
-            val body = resp.body?.string().orEmpty()
-            if (!resp.isSuccessful) {
-                return CallResult.Error(
-                    "Strava respondió HTTP ${resp.code} al $action: ${body.take(200)}",
-                )
+        return try {
+            response.use { resp ->
+                val body = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    CallResult.Error(
+                        "Strava respondió HTTP ${resp.code} al $action: ${body.take(200)}",
+                    )
+                } else {
+                    CallResult.Ok(body)
+                }
             }
-            return CallResult.Ok(body)
+        } catch (e: IOException) {
+            CallResult.Error("No se pudo leer la respuesta de Strava al $action: ${e.message}")
         }
     }
 

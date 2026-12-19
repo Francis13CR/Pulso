@@ -1,8 +1,16 @@
 package cr.pulso.app.strava
 
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.ResponseBody
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okio.Buffer
+import okio.BufferedSource
+import okio.Source
+import okio.Timeout
+import okio.buffer
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -12,6 +20,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.io.IOException
 
 class StravaClientTest {
 
@@ -37,13 +46,44 @@ class StravaClientTest {
         server.shutdown()
     }
 
-    private fun client(maxPolls: Int = 40): StravaClient = StravaClient(
-        http = OkHttpClient(),
+    private fun client(
+        maxPolls: Int = 40,
+        http: OkHttpClient = OkHttpClient(),
+    ): StravaClient = StravaClient(
+        http = http,
         apiBaseUrl = server.url("/api/v3").toString().trimEnd('/'),
         sleep = { sleeps.add(it) },
         pollIntervalMs = 3_000,
         maxPolls = maxPolls,
     )
+
+    private class FailingResponseBody : ResponseBody() {
+        override fun contentType() = "application/json".toMediaType()
+        override fun contentLength(): Long = 100L
+        override fun source(): BufferedSource = object : Source {
+            override fun read(sink: Buffer, byteCount: Long): Long =
+                throw IOException("connection reset")
+            override fun timeout(): Timeout = Timeout.NONE
+            override fun close() = Unit
+        }.buffer()
+    }
+
+    private fun bodyReadFailingClient(failWhen: (Request) -> Boolean): OkHttpClient =
+        OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val request = chain.request()
+                val response = chain.proceed(request)
+                if (!failWhen(request)) {
+                    response
+                } else {
+                    val originalBody = response.body
+                    response.newBuilder()
+                        .body(FailingResponseBody())
+                        .build()
+                        .also { originalBody?.close() }
+                }
+            }
+            .build()
 
     @Test
     fun uploadPostsMultipartThenPollsUntilReady() {
@@ -225,5 +265,39 @@ class StravaClientTest {
     @Test
     fun activityUrlPointsToStravaActivity() {
         assertEquals("https://www.strava.com/activities/999", client().activityUrl(999L))
+    }
+
+    @Test
+    fun uploadResponseBodyReadFailureReturnsError() {
+        server.enqueue(MockResponse().setResponseCode(201).setBody("""{"id":7,"status":"processing"}"""))
+
+        val outcome = client(http = bodyReadFailingClient { it.method == "POST" })
+            .uploadTcx("tok", tcxFile, "Carrera", "pulso-s1")
+
+        val error = outcome as UploadOutcome.Error
+        assertTrue(error.message.contains("respuesta"))
+        assertTrue(error.message.contains("connection reset"))
+        assertFalse(error.duplicate)
+        assertTrue(sleeps.isEmpty())
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test
+    fun pollResponseBodyReadFailureReturnsError() {
+        server.enqueue(MockResponse().setResponseCode(201).setBody("""{"id":7,"status":"processing"}"""))
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"id":7,"status":"processing"}"""))
+
+        val outcome = client(
+            http = bodyReadFailingClient { request ->
+                request.method == "GET" && request.url.encodedPath.endsWith("/uploads/7")
+            },
+        ).uploadTcx("tok", tcxFile, "Carrera", "pulso-s1")
+
+        val error = outcome as UploadOutcome.Error
+        assertTrue(error.message.contains("respuesta"))
+        assertTrue(error.message.contains("connection reset"))
+        assertFalse(error.duplicate)
+        assertTrue(sleeps.isEmpty())
+        assertEquals(2, server.requestCount)
     }
 }

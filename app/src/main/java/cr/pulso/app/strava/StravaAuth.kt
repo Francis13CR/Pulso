@@ -63,31 +63,35 @@ class StravaAuth(
         } catch (e: IOException) {
             throw StravaException("No se pudo conectar con Strava para $action: ${e.message}")
         }
-        response.use { resp ->
-            val body = resp.body?.string().orEmpty()
-            if (!resp.isSuccessful) {
-                throw StravaException(
-                    "Strava respondió HTTP ${resp.code} al $action: ${body.take(200)}",
+        return try {
+            response.use { resp ->
+                val body = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    throw StravaException(
+                        "Strava respondió HTTP ${resp.code} al $action: ${body.take(200)}",
+                    )
+                }
+                val parsed = try {
+                    json.decodeFromString<TokenResponse>(body)
+                } catch (e: Exception) {
+                    throw StravaException(
+                        "Respuesta inválida de Strava al $action: ${body.take(200)}",
+                    )
+                }
+                val accessToken = parsed.accessToken
+                    ?: throw StravaException("Respuesta inválida de Strava al $action: falta access_token")
+                val refreshToken = parsed.refreshToken
+                    ?: throw StravaException("Respuesta inválida de Strava al $action: falta refresh_token")
+                val expiresAt = parsed.expiresAt
+                    ?: throw StravaException("Respuesta inválida de Strava al $action: falta expires_at")
+                StravaTokens(
+                    accessToken = accessToken,
+                    refreshToken = refreshToken,
+                    expiresAtSec = expiresAt,
                 )
             }
-            val parsed = try {
-                json.decodeFromString<TokenResponse>(body)
-            } catch (e: Exception) {
-                throw StravaException(
-                    "Respuesta inválida de Strava al $action: ${body.take(200)}",
-                )
-            }
-            val accessToken = parsed.accessToken
-                ?: throw StravaException("Respuesta inválida de Strava al $action: falta access_token")
-            val refreshToken = parsed.refreshToken
-                ?: throw StravaException("Respuesta inválida de Strava al $action: falta refresh_token")
-            val expiresAt = parsed.expiresAt
-                ?: throw StravaException("Respuesta inválida de Strava al $action: falta expires_at")
-            return StravaTokens(
-                accessToken = accessToken,
-                refreshToken = refreshToken,
-                expiresAtSec = expiresAt,
-            )
+        } catch (e: IOException) {
+            throw StravaException("No se pudo leer la respuesta de Strava al $action: ${e.message}")
         }
     }
 
