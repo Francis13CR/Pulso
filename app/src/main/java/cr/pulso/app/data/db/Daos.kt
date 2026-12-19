@@ -67,7 +67,7 @@ interface SessionDao {
             "activeTimeMs = :activeTimeMs, pausedMs = :pausedMs, " +
             "distanceMeters = :distanceMeters, checkpointJson = :checkpointJson, " +
             "lastUpdatedAtMs = :lastUpdatedAtMs " +
-            "WHERE id = :sessionId AND status != 'FINISHED'",
+            "WHERE id = :sessionId AND status != 'FINISHED' AND :status != 'FINISHED'",
     )
     suspend fun saveCheckpoint(
         sessionId: String,

@@ -74,6 +74,10 @@ class SessionRepository(private val db: PulsoDatabase) {
         checkpoint: EngineCheckpoint,
         snapshot: SessionSnapshot,
     ) {
+        // The engine sets status = FINISHED before publishing its final snapshot;
+        // persisting that checkpoint would strand the row as FINISHED without a
+        // summary/tcx and make finishSession a no-op.
+        if (checkpoint.status == SessionStatus.FINISHED) return
         dao.saveCheckpoint(
             sessionId = sessionId,
             status = checkpoint.status.name,

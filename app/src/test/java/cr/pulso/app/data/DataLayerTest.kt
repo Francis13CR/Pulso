@@ -494,6 +494,69 @@ class DataLayerTest {
     }
 
     @Test
+    fun finishedCheckpointCannotStrandActiveSessionOrOverwriteFinishedData() = runBlocking {
+        val repo = SessionRepository(db)
+        repo.createSession(intervalPlan(id = "s-1"))
+        repo.saveCheckpoint("s-1", checkpoint("s-1"), snapshot("s-1"))
+        val before = db.sessionDao().getSession("s-1")!!
+
+        // The engine sets status FINISHED before publishing the final snapshot; a
+        // checkpoint produced around that moment must not mark the row FINISHED
+        // without summary/tcx (which would make finishSession a no-op).
+        repo.saveCheckpoint(
+            "s-1",
+            checkpoint(
+                "s-1",
+                status = SessionStatus.FINISHED,
+                activeTimeMs = 150_000L,
+                lastWallMs = 200_000L,
+            ),
+            snapshot(
+                "s-1",
+                status = SessionStatus.FINISHED,
+                activeTimeMs = 150_000L,
+            ),
+        )
+        val afterIgnored = db.sessionDao().getSession("s-1")!!
+        assertEquals(before, afterIgnored)
+        assertEquals(SessionStatus.RUNNING.name, afterIgnored.status)
+        assertNull(afterIgnored.summaryJson)
+        assertNull(afterIgnored.endedAtMs)
+        val stillActive = repo.loadActiveSession()
+        assertNotNull(stillActive)
+        assertEquals("s-1", stillActive!!.sessionId)
+
+        val results = listOf(stepResult(0))
+        val summary = summary("s-1", steps = results)
+        assertTrue(repo.finishSession("s-1", summary, results, "/s-1.tcx", 1_250_000L))
+
+        val finishedBefore = db.sessionDao().getSession("s-1")!!
+        assertEquals(SessionStatus.FINISHED.name, finishedBefore.status)
+        assertEquals(summary, json.decodeFromString<SessionSummary>(finishedBefore.summaryJson!!))
+
+        // A FINISHED checkpoint arriving after finish cannot overwrite finish data.
+        repo.saveCheckpoint(
+            "s-1",
+            checkpoint(
+                "s-1",
+                status = SessionStatus.FINISHED,
+                activeTimeMs = 999_000L,
+                lastWallMs = 9_999_000L,
+            ),
+            snapshot(
+                "s-1",
+                status = SessionStatus.FINISHED,
+                activeTimeMs = 999_000L,
+            ),
+        )
+        val afterFinish = db.sessionDao().getSession("s-1")!!
+        assertEquals(finishedBefore, afterFinish)
+        assertEquals(SessionStatus.FINISHED.name, afterFinish.status)
+        assertEquals("/s-1.tcx", afterFinish.tcxPath)
+        assertEquals(summary, json.decodeFromString<SessionSummary>(afterFinish.summaryJson!!))
+    }
+
+    @Test
     fun loadActiveSessionRoundTripsFreeGoals() = runBlocking {
         val repo = SessionRepository(db)
         val plan = freePlan(id = "free-1")
