@@ -152,4 +152,4 @@ Hecho para entrenar sin estar pendiente del reloj.
 - Android nativo con Kotlin y Jetpack Compose (Material 3), un solo módulo `app`, `minSdk 26`, `compileSdk`/`targetSdk 35`; servicio en primer plano `WorkoutService` dueño de la sesión, Room + DataStore, FusedLocationProviderClient, OkHttp + kotlinx.serialization, BLE nativo, TTS del sistema e inyección manual con `AppContainer`.
 - Compilar: `./gradlew assembleDebug` (JDK 17+, Android SDK con plataforma 35; APK en `app/build/outputs/apk/debug/app-debug.apk`).
 - Tests JVM: `./gradlew testDebugUnitTest` (263 tests). Tests instrumentados: `./gradlew connectedDebugAndroidTest` (sin fuentes instrumentadas propias actualmente).
-- El diseño y los planes de trabajo están en `docs/superpowers/`.
+- El diseño y los planes de trabajo están en `docs/superpowers/`. El estado actual, lo verificado y cómo retomar el proyecto están en `docs/ESTADO.md`.
