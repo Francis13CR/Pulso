@@ -1,0 +1,60 @@
+package cr.pulso.app.data
+
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.core.content.ContextCompat
+
+fun hasLocationPermission(context: Context): Boolean =
+    isGranted(context, Manifest.permission.ACCESS_FINE_LOCATION) ||
+        isGranted(context, Manifest.permission.ACCESS_COARSE_LOCATION)
+
+fun hasBluetoothPermissions(context: Context): Boolean =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        isGranted(context, Manifest.permission.BLUETOOTH_SCAN) &&
+            isGranted(context, Manifest.permission.BLUETOOTH_CONNECT)
+    } else {
+        isGranted(context, Manifest.permission.ACCESS_FINE_LOCATION)
+    }
+
+fun hasNotificationPermission(context: Context): Boolean =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        isGranted(context, Manifest.permission.POST_NOTIFICATIONS)
+    } else {
+        true
+    }
+
+fun locationPermissions(): Array<String> = arrayOf(
+    Manifest.permission.ACCESS_FINE_LOCATION,
+    Manifest.permission.ACCESS_COARSE_LOCATION,
+)
+
+fun bluetoothPermissions(): Array<String> =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        arrayOf(
+            Manifest.permission.BLUETOOTH_SCAN,
+            Manifest.permission.BLUETOOTH_CONNECT,
+        )
+    } else {
+        arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
+    }
+
+fun notificationPermissions(): Array<String> =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        arrayOf(Manifest.permission.POST_NOTIFICATIONS)
+    } else {
+        emptyArray()
+    }
+
+fun requiredRunPermissions(@Suppress("UNUSED_PARAMETER") context: Context): List<String> {
+    val permissions = buildList {
+        addAll(locationPermissions())
+        addAll(bluetoothPermissions())
+        addAll(notificationPermissions())
+    }
+    return permissions.distinct()
+}
+
+private fun isGranted(context: Context, permission: String): Boolean =
+    ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
