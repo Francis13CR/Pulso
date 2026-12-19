@@ -13,6 +13,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -213,18 +214,27 @@ fun AppNav(
                 onSaved = { navController.popBackStack() },
             )
         }
-        composable(PulsoRoutes.ACTIVE_RUN) {
+        composable(PulsoRoutes.ACTIVE_RUN) { entry ->
+            // The finish-confirm request belongs to this visit of the ActiveRun
+            // screen. If the user leaves before it is consumed (e.g. Back while the
+            // binding/grace screen is showing), drop it so a later normal entry does
+            // not auto-open the confirmation dialog.
+            DisposableEffect(entry) {
+                onDispose { finishConfirmPending = false }
+            }
             ActiveRunScreen(
                 container = container,
                 finishConfirmRequested = finishConfirmPending,
                 onFinishConfirmHandled = { finishConfirmPending = false },
                 onFinished = { sessionId ->
+                    finishConfirmPending = false
                     navController.navigate(PulsoRoutes.summary(sessionId)) {
                         popUpTo(PulsoRoutes.ACTIVE_RUN) { inclusive = true }
                         launchSingleTop = true
                     }
                 },
                 onBack = {
+                    finishConfirmPending = false
                     if (!navController.popBackStack(PulsoRoutes.HOME, inclusive = false)) {
                         navController.navigate(PulsoRoutes.HOME) { launchSingleTop = true }
                     }

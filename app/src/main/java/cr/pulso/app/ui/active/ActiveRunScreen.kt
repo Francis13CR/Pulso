@@ -24,6 +24,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -70,6 +71,7 @@ import cr.pulso.app.workout.StepLabels
 import kotlinx.coroutines.delay
 
 private const val EMPTY_STATE_GRACE_MS = 1_500L
+private const val BIND_TIMEOUT_MS = 3_000L
 private const val ACTION_DEBOUNCE_MS = 600L
 
 /**
@@ -88,7 +90,8 @@ fun ActiveRunScreen(
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
-    val serviceFlow = rememberWorkoutServiceState()
+    var bindRetryKey by remember { mutableIntStateOf(0) }
+    val serviceFlow = rememberWorkoutServiceState(retryKey = bindRetryKey)
     val runState by serviceFlow.collectAsStateWithLifecycle(initialValue = null)
     val settings by container.settingsRepository.settings.collectAsStateWithLifecycle(
         initialValue = AppSettings(),
@@ -102,8 +105,21 @@ fun ActiveRunScreen(
     var navigatedSessionId by rememberSaveable { mutableStateOf<String?>(null) }
     var finishDialogVisible by rememberSaveable { mutableStateOf(false) }
     var emptyGraceElapsed by remember { mutableStateOf(false) }
+    var bindTimedOut by remember { mutableStateOf(false) }
 
     val bound = runState != null
+
+    // Never stay on the loading spinner forever if binding fails (e.g. bindService
+    // returns false or the service never connects): expose a retryable error state.
+    LaunchedEffect(bound, bindRetryKey) {
+        if (bound) {
+            bindTimedOut = false
+            return@LaunchedEffect
+        }
+        bindTimedOut = false
+        delay(BIND_TIMEOUT_MS)
+        bindTimedOut = true
+    }
 
     // While binding/starting/restoring, don't flash "no active session" immediately.
     LaunchedEffect(bound, rawSnapshot?.sessionId) {
@@ -144,8 +160,13 @@ fun ActiveRunScreen(
         rawSnapshot?.sessionId,
         rawSnapshot?.status,
         emptyGraceElapsed,
+        bindTimedOut,
     ) {
-        if (!finishConfirmRequested || runState == null) return@LaunchedEffect
+        if (!finishConfirmRequested) return@LaunchedEffect
+        if (runState == null) {
+            if (bindTimedOut) onFinishConfirmHandled()
+            return@LaunchedEffect
+        }
         when {
             rawSnapshot == null -> if (emptyGraceElapsed) onFinishConfirmHandled()
             rawSnapshot.status == SessionStatus.FINISHED -> onFinishConfirmHandled()
@@ -190,7 +211,17 @@ fun ActiveRunScreen(
             onBack = null,
             showProgress = true,
         )
-        runState == null || !emptyGraceElapsed -> ActiveRunMessageScreen(
+        !bound && bindTimedOut -> ActiveRunMessageScreen(
+            message = "No se pudo conectar con el entrenamiento",
+            onBack = onBack,
+            showProgress = false,
+            actionText = "Reintentar",
+            onAction = {
+                bindTimedOut = false
+                bindRetryKey++
+            },
+        )
+        !bound || !emptyGraceElapsed -> ActiveRunMessageScreen(
             message = "Cargando entrenamiento…",
             onBack = onBack,
             showProgress = true,

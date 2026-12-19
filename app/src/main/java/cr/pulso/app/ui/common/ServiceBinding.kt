@@ -29,13 +29,13 @@ import kotlinx.coroutines.launch
  * Unbinds and clears the flow on dispose; never throws if binding fails.
  */
 @Composable
-fun rememberWorkoutServiceState(): StateFlow<ActiveRunState?> {
+fun rememberWorkoutServiceState(retryKey: Int = 0): StateFlow<ActiveRunState?> {
     val appContext = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     val state = remember { MutableStateFlow<ActiveRunState?>(null) }
     val stateFlow = remember(state) { state.asStateFlow() }
 
-    DisposableEffect(appContext) {
+    DisposableEffect(appContext, retryKey) {
         var collectJob: Job? = null
         val connection = object : ServiceConnection {
             override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
