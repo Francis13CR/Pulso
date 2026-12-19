@@ -14,7 +14,6 @@ internal class RangeAlertTracker(
     private var latched: Side? = null
     private var confirmSide: Side? = null
     private var confirmStartMs: Long? = null
-    private var lastAlertMs: Long? = null
 
     fun resetLatchAndConfirm() {
         latched = null
@@ -22,7 +21,7 @@ internal class RangeAlertTracker(
         confirmStartMs = null
     }
 
-    fun evaluate(value: Int?, nowMs: Long): Alert? {
+    fun evaluate(value: Int?, nowMs: Long, previousAlertMs: Long?): Alert? {
         if (value == null) {
             confirmSide = null
             confirmStartMs = null
@@ -37,10 +36,9 @@ internal class RangeAlertTracker(
             }
             if (!cleared) {
                 val outSide = sideOf(value)
-                if (outSide == currentLatched && repeatMs > 0) {
-                    val last = lastAlertMs
-                    if (last != null && nowMs - last >= repeatMs && nowMs - last >= MIN_GAP_MS) {
-                        lastAlertMs = nowMs
+                if (outSide == currentLatched && repeatMs > 0 && previousAlertMs != null) {
+                    val sinceLast = nowMs - previousAlertMs
+                    if (sinceLast >= repeatMs && sinceLast >= MIN_GAP_MS) {
                         return Alert(currentLatched, repeat = true, value = value)
                     }
                 }
@@ -61,10 +59,8 @@ internal class RangeAlertTracker(
         }
         val start = confirmStartMs!!
         if (nowMs - start >= confirmMs) {
-            val last = lastAlertMs
-            if (last == null || nowMs - last >= MIN_GAP_MS) {
+            if (previousAlertMs == null || nowMs - previousAlertMs >= MIN_GAP_MS) {
                 latched = side
-                lastAlertMs = nowMs
                 confirmSide = null
                 confirmStartMs = null
                 return Alert(side, repeat = false, value = value)

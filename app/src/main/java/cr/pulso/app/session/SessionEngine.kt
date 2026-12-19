@@ -78,6 +78,8 @@ class SessionEngine(
     private var lastHrTimeMs: Long? = null
     private var hrAlert: RangeAlertTracker? = null
     private var paceAlert: RangeAlertTracker? = null
+    private var hrLastAlertAtMs: Long? = null
+    private var paceLastAlertAtMs: Long? = null
     private var lastHighCueAtMs: Long? = null
 
     private val pendingCues = mutableListOf<PendingCue>()
@@ -437,7 +439,8 @@ class SessionEngine(
             )
             hrAlert = tracker
         }
-        val event = tracker.evaluate(freshHrAt(nowMs), nowMs) ?: return
+        val event = tracker.evaluate(freshHrAt(nowMs), nowMs, hrLastAlertAtMs) ?: return
+        hrLastAlertAtMs = nowMs
         val bpm = event.value
         val kind = if (event.repeat) CueKind.RANGE_REPEAT else CueKind.RANGE
         val text = when (event.side) {
@@ -463,7 +466,8 @@ class SessionEngine(
             paceAlert = tracker
         }
         val pace = trackProcessor.smoothedPace(nowMs)
-        val event = tracker.evaluate(pace, nowMs) ?: return
+        val event = tracker.evaluate(pace, nowMs, paceLastAlertAtMs) ?: return
+        paceLastAlertAtMs = nowMs
         val value = event.value
         val kind = if (event.repeat) CueKind.RANGE_REPEAT else CueKind.RANGE
         val text = when (event.side) {

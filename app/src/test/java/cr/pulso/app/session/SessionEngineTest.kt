@@ -418,9 +418,13 @@ class SessionEngineTest {
         for (s in 21..30) {
             distance += 3.0
             e.fixAt(s, distance)
+            // First post-resume fix was at 21 s (anchor); pace valid 8 s later at 29 s.
+            if (s < 29) {
+                assertNull(e.snapshot.currentPaceSecPerKm)
+            } else {
+                assertEquals(333, e.snapshot.currentPaceSecPerKm)
+            }
         }
-        // First post-resume fix was at 21 s (anchor); pace valid 8 s later at 29 s.
-        assertNull(e.snapshot.currentPaceSecPerKm?.takeIf { false })
         assertTrue(h.voices.isEmpty())
         for (s in 31..39) {
             distance += 3.0
@@ -839,10 +843,10 @@ class SessionEngineTest {
     }
 
     @Test
-    fun hrTargetAlertsDuringStepAndResetsOnStepChange() {
+    fun hrTargetAlertsDuringStepResetsLatchButKeeps20sGapAcrossStepChange() {
         val steps = listOf(
             Plans.step(kind = BlockType.WORK, value = 10, repetition = 1, repetitions = 2, target = GoalTarget.HeartRate(140, 152)),
-            Plans.step(kind = BlockType.WORK, value = 10, repetition = 2, repetitions = 2, target = GoalTarget.HeartRate(140, 152)),
+            Plans.step(kind = BlockType.WORK, value = 20, repetition = 2, repetitions = 2, target = GoalTarget.HeartRate(140, 152)),
         )
         val h = SessionHarness(Plans.interval(steps), AlertConfig(kmSplitsEnabled = false))
         val e = h.newEngine()
@@ -855,14 +859,49 @@ class SessionEngineTest {
         assertEquals(CueKind.STEP_RESULT, h.voices.last().kind)
         assertEquals(3, h.voices.size)
         assertEquals(1, e.snapshot.activeStep!!.index)
+        assertEquals(20_000L, e.snapshot.activeStep!!.remainingMs)
 
-        // New step requires a fresh 3 s confirmation; timers/latch were reset.
-        for (s in 11..13) e.onHr(s * 1_000L, 155)
+        // New step resets latch/confirmation, but the 20 s same-target gap from the
+        // previous spoken alert at t=3 s still applies. Confirmation completes at 14 s
+        // (11 s after the previous alert) and must stay silent until t=23 s.
+        for (s in 11..22) {
+            e.onHr(s * 1_000L, 155)
+            if (s == 14) assertEquals(3, h.voices.size)
+        }
         assertEquals(3, h.voices.size)
-        e.onHr(14_000, 155)
+
+        e.onHr(23_000, 155)
         assertEquals(4, h.voices.size)
         assertEquals(CueKind.RANGE, h.voices[3].kind)
         assertEquals(VoiceTexts.hrHigh(155, 152), h.voices[3].text)
+    }
+
+    @Test
+    fun pauseResumeWithin20sSuppressesHrAlertUntilGapElapsed() {
+        val h = SessionHarness(Plans.freeHr())
+        val e = h.newEngine()
+        e.start(0)
+        e.onHr(0, 155)
+        for (s in 1..3) e.onHr(s * 1_000L, 155)
+        assertEquals(1, h.voices.size)
+        assertEquals(CueKind.RANGE, h.voices[0].kind)
+
+        e.pause(4_000)
+        e.resume(10_000)
+        assertNull(e.snapshot.hrBpm)
+
+        // Post-resume confirmation needs a fresh sample and 3 s; it completes at 14 s
+        // (11 s after the previous spoken alert at 3 s) and must wait for the 20 s gap.
+        for (s in 11..22) {
+            e.onHr(s * 1_000L, 155)
+            if (s == 14) assertEquals(1, h.voices.size)
+        }
+        assertEquals(1, h.voices.size)
+
+        e.onHr(23_000, 155)
+        assertEquals(2, h.voices.size)
+        assertEquals(CueKind.RANGE, h.voices[1].kind)
+        assertEquals(VoiceTexts.hrHigh(155, 152), h.voices[1].text)
     }
 
     @Test
@@ -1085,6 +1124,36 @@ class SessionEngineTest {
         assertTrue(h.voices.none { it.kind == CueKind.RANGE })
         e.onHr(9_000, 155)
         assertEquals(1, h.voices.count { it.kind == CueKind.RANGE })
+    }
+
+    @Test
+    fun bandLossRetainsHrAlertGapAcrossReconnect() {
+        val h = SessionHarness(Plans.freeHr())
+        val e = h.newEngine()
+        e.start(0)
+        e.onHr(0, 155)
+        for (s in 1..3) e.onHr(s * 1_000L, 155)
+        assertEquals(1, h.voices.size)
+        assertEquals(CueKind.RANGE, h.voices[0].kind)
+
+        e.onBandLost(4_000)
+        e.onBandReconnected(5_000)
+        assertNull(e.snapshot.hrBpm)
+        assertEquals(
+            listOf(CueKind.RANGE, CueKind.BAND_LOST, CueKind.BAND_RECONNECTED),
+            h.voices.map { it.kind },
+        )
+
+        for (s in 6..22) {
+            e.onHr(s * 1_000L, 155)
+            if (s == 9) assertEquals(3, h.voices.size)
+        }
+        assertEquals(3, h.voices.size)
+
+        e.onHr(23_000, 155)
+        assertEquals(4, h.voices.size)
+        assertEquals(CueKind.RANGE, h.voices[3].kind)
+        assertEquals(VoiceTexts.hrHigh(155, 152), h.voices[3].text)
     }
 
     // ---------- Voice / vibration configuration ----------
