@@ -218,4 +218,91 @@ class WorkoutServiceFinalizationTest {
         )
         assertEquals("No se pudo iniciar el entrenamiento.", ShadowToast.getTextOfLatestToast())
     }
+
+    @Test
+    fun queuedStartStartsEvenWhenStartForegroundIsForbiddenInBackground() {
+        val oldPlan = freePlan("Viejo")
+        val newPlan = freePlan("Nuevo")
+
+        assertEquals(
+            android.app.Service.START_STICKY,
+            service.onStartCommand(startIntent(oldPlan), 0, 1),
+        )
+        assertTrue(
+            "La primera sesión debe quedar activa",
+            pumpUntil { service.runState.value.snapshot?.sessionId == oldPlan.sessionId },
+        )
+
+        // Simulate Android 14+ rejecting a fresh startForeground() while the app is in the
+        // background, like it can happen after the user leaves the app while the completion
+        // speech is still playing. A queued start must reuse the existing foreground state.
+        shadowOf(service).setThrowInStartForeground(
+            IllegalStateException("ForegroundServiceStartNotAllowedException"),
+        )
+
+        assertEquals(
+            android.app.Service.START_STICKY,
+            service.onStartCommand(actionIntent(WorkoutService.ACTION_CONFIRM_FINISH), 0, 2),
+        )
+        assertEquals(
+            android.app.Service.START_STICKY,
+            service.onStartCommand(startIntent(newPlan), 0, 3),
+        )
+
+        assertTrue(
+            "La nueva sesión debe iniciarse tras guardar la anterior sin volver a pedir startForeground",
+            pumpUntil {
+                val snapshot = service.runState.value.snapshot
+                snapshot?.sessionId == newPlan.sessionId &&
+                    snapshot.status == SessionStatus.RUNNING &&
+                    sessionRow(oldPlan.sessionId)?.status == SessionStatus.FINISHED.name
+            },
+        )
+        assertFalse("El servicio no debe haberse detenido", shadowOf(service).isStoppedBySelf)
+        assertFalse("El servicio debe seguir en primer plano", shadowOf(service).isForegroundStopped)
+        assertEquals(newPlan.sessionId, service.runState.value.snapshot?.sessionId)
+        assertEquals(SessionStatus.RUNNING, service.runState.value.snapshot?.status)
+        assertEquals(SessionStatus.FINISHED.name, sessionRow(oldPlan.sessionId)?.status)
+        assertEquals(SessionStatus.RUNNING.name, sessionRow(newPlan.sessionId)?.status)
+        val activeNotification = shadowOf(notificationManager()).getNotification(
+            WorkoutService.NOTIF_ID_ACTIVE,
+        )
+        assertNotNull(activeNotification)
+        assertTrue(
+            activeNotification!!.extras.getCharSequence(Notification.EXTRA_TITLE).toString()
+                .contains("Nuevo"),
+        )
+    }
+
+    @Test
+    fun malformedStartDuringCompletedFinalizationStopDelayDoesNotReenterForeground() {
+        val oldPlan = freePlan("Viejo")
+
+        service.onStartCommand(startIntent(oldPlan), 0, 1)
+        assertTrue(pumpUntil { service.runState.value.snapshot?.sessionId == oldPlan.sessionId })
+
+        service.onStartCommand(actionIntent(WorkoutService.ACTION_CONFIRM_FINISH), 0, 2)
+        assertTrue(
+            "La finalización debe asentarse antes de la ventana de detención diferido",
+            pumpUntil {
+                shadowOf(notificationManager()).getNotification(WorkoutService.NOTIF_ID_FINAL) != null &&
+                    shadowOf(service).isForegroundStopped
+            },
+        )
+        assertFalse("Debe seguir dentro del margen de 6 s antes de stopSelf", shadowOf(service).isStoppedBySelf)
+
+        val invalidIntent = Intent(app, WorkoutService::class.java)
+            .setAction(WorkoutService.ACTION_START)
+            .putExtra(WorkoutService.EXTRA_PLAN_JSON, "{no-es-json")
+        val result = service.onStartCommand(invalidIntent, 0, 3)
+
+        assertEquals(android.app.Service.START_NOT_STICKY, result)
+        assertTrue("No debe quedar el servicio vivo tras un inicio inválido", shadowOf(service).isStoppedBySelf)
+        assertFalse(
+            "No debe volver a publicarse una notificación de primer plano",
+            shadowOf(service).isLastForegroundNotificationAttached(),
+        )
+        assertNotNull("La notificación final debe permanecer", shadowOf(notificationManager()).getNotification(WorkoutService.NOTIF_ID_FINAL))
+        assertEquals("No se pudo iniciar el entrenamiento.", ShadowToast.getTextOfLatestToast())
+    }
 }

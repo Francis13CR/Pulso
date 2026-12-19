@@ -192,7 +192,7 @@ class WorkoutService : Service() {
             }
         }
         releaseWakeLock()
-        if (!finalizationCompleted && foregroundActive) {
+        if (foregroundActive) {
             stopForegroundCompat()
         }
         foregroundActive = false
@@ -214,6 +214,14 @@ class WorkoutService : Service() {
                 keepForegroundForOngoingWork()
                 showStartRejectedMessage("No se pudo iniciar el entrenamiento.")
                 return START_STICKY
+            }
+            showStartRejectedMessage("No se pudo iniciar el entrenamiento.")
+            if (finalizationCompleted) {
+                // The previous session already settled and the service is only waiting out its
+                // final-notification delay: just stop cleanly, without re-entering the foreground.
+                stopForegroundCompat()
+                stopSelf()
+                return START_NOT_STICKY
             }
             enterForeground(WorkoutNotification.buildInitialNotification(this, getString(R.string.app_name)))
             stopForegroundCompat()
@@ -253,7 +261,7 @@ class WorkoutService : Service() {
     }
 
     private fun hasOngoingWork(): Boolean =
-        engine != null || finalizing.get() || starting || restoring
+        ((engine != null || finalizing.get()) && !finalizationCompleted) || starting || restoring
 
     private fun launchStart(plan: SessionPlan): Int {
         if (!enterForeground(WorkoutNotification.buildInitialNotification(this, plan.title))) {
@@ -737,8 +745,16 @@ class WorkoutService : Service() {
     private fun enterForeground(notification: Notification): Boolean {
         return try {
             WorkoutNotification.createChannel(this)
-            ServiceCompat.startForeground(this, NOTIF_ID_ACTIVE, notification, foregroundServiceTypes())
-            foregroundActive = true
+            if (foregroundActive) {
+                // The service is already in the foreground (e.g. a queued start taking over right
+                // after finalization). Updating the existing foreground notification lets the new
+                // session reuse that state without a fresh startForeground() call, which Android 12+
+                // can reject when the app is in the background.
+                NotificationManagerCompat.from(this).notify(NOTIF_ID_ACTIVE, notification)
+            } else {
+                ServiceCompat.startForeground(this, NOTIF_ID_ACTIVE, notification, foregroundServiceTypes())
+                foregroundActive = true
+            }
             true
         } catch (e: Exception) {
             Log.e(TAG, "No se pudo pasar a primer plano", e)
@@ -963,7 +979,6 @@ class WorkoutService : Service() {
         releaseWakeLock()
         awaitSpeechCompletion()
         postFinalNotification(summary)
-        stopForegroundCompat()
         finalizationCompleted = true
         when (val next = startCoordinator.onFinalizationSettled()) {
             is FinalizationStartCoordinator.PostFinalizationAction.StartPending -> {
@@ -973,12 +988,16 @@ class WorkoutService : Service() {
                     "Entrenamiento ${summary.sessionId} finalizado; se inicia el inicio en espera " +
                         next.plan.sessionId,
                 )
+                // Do not leave the foreground before handing over to the queued session: the
+                // service may already be in the background (user left the app while the completion
+                // speech played), and Android would reject a fresh startForeground() there.
                 resetAfterFinalizationForNewStart()
                 launchStart(next.plan)
                 return
             }
             FinalizationStartCoordinator.PostFinalizationAction.StopAfterDelay -> Unit
         }
+        stopForegroundCompat()
         delay(FINAL_STOP_DELAY_MS)
         stopSelf()
     }
