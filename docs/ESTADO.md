@@ -61,7 +61,7 @@ Seguir la lista de verificación del `README.md`. Ya se probaron en el Moto la H
 - El aviso «Sin banda» podría explicar también que no habrá FC ni alertas de FC.
 - El cambio de unidad m↔km en el editor no convierte el valor ya escrito.
 - La ventana de «subida atascada» de Strava (3 min) usa reloj de pared; en una red muy degradada una subida viva de más de 3 min podría habilitar un reintento (protegido contra duplicados).
-- El README original del proyecto conserva la lista completa de la revisión final y sus detalles menores.
+- La lista de verificación para las pruebas de calle está en `docs/PRUEBAS_CAMPO.md`; las observaciones menores de la revisión final quedan documentadas en este archivo y en el historial de commits.
 
 ## Cómo retomar desde otra máquina
 
