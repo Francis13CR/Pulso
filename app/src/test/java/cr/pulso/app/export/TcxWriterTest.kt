@@ -116,6 +116,19 @@ class TcxWriterTest {
         assertEquals(1234.567, lap.textOf("DistanceMeters").toDouble(), 0.001)
         assertEquals("178", lap.requiredChild("MaximumHeartRateBpm").textOf("Value"))
         assertEquals("152", lap.requiredChild("AverageHeartRateBpm").textOf("Value"))
+        // TCX v2 schema order inside <Lap>: AverageHeartRateBpm before MaximumHeartRateBpm.
+        val lapChildNames = (0 until lap.childNodes.length)
+            .map { lap.childNodes.item(it) }
+            .filterIsInstance<Element>()
+            .map { it.localName }
+        val avgIndex = lapChildNames.indexOf("AverageHeartRateBpm")
+        val maxIndex = lapChildNames.indexOf("MaximumHeartRateBpm")
+        assertTrue("AverageHeartRateBpm should be present", avgIndex >= 0)
+        assertTrue("MaximumHeartRateBpm should be present", maxIndex >= 0)
+        assertTrue(
+            "AverageHeartRateBpm must precede MaximumHeartRateBpm (order: $lapChildNames)",
+            avgIndex < maxIndex,
+        )
         assertEquals("Active", lap.textOf("Intensity"))
         assertEquals("Manual", lap.textOf("TriggerMethod"))
 

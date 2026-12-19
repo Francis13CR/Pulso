@@ -39,8 +39,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cr.pulso.app.AppContainer
@@ -117,7 +115,7 @@ fun SettingsScreen(
                 BandSettingsSection(container, current, onOpenBand)
 
                 SectionTitle("Strava")
-                StravaSection(container, current)
+                StravaSettingsSection(container, current)
 
                 SectionTitle("Batería y permisos")
                 PermissionsSection(container)
@@ -450,137 +448,6 @@ private fun BandSettingsSection(
             enabled = canForget,
             modifier = Modifier.fillMaxWidth(),
         )
-    }
-}
-
-// ---------- Strava ----------
-
-@Composable
-private fun StravaSection(
-    container: AppContainer,
-    settings: AppSettings,
-) {
-    val scope = rememberCoroutineScope()
-    var clientId by remember { mutableStateOf(settings.stravaClientId.orEmpty()) }
-    var clientSecret by remember { mutableStateOf(settings.stravaClientSecret.orEmpty()) }
-    var message by remember { mutableStateOf<String?>(null) }
-    var messageIsError by remember { mutableStateOf(false) }
-
-    LaunchedEffect(settings.stravaClientId) {
-        val persisted = settings.stravaClientId.orEmpty()
-        if (clientId.trim() != persisted) clientId = persisted
-    }
-    LaunchedEffect(settings.stravaClientSecret) {
-        val persisted = settings.stravaClientSecret.orEmpty()
-        if (clientSecret.trim() != persisted) clientSecret = persisted
-    }
-
-    val connected = !settings.stravaAccessToken.isNullOrBlank() ||
-        !settings.stravaRefreshToken.isNullOrBlank()
-
-    OutlinedSectionCard {
-        Text(
-            text = "Crea una app en strava.com/settings/api con dominio de callback " +
-                "localhost y scope activity:write, y pega aquí tus credenciales.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        PulsoTextField(
-            value = clientId,
-            onValueChange = { clientId = it; message = null },
-            label = "Client ID",
-            modifier = Modifier.fillMaxWidth(),
-            keyboardType = KeyboardType.Text,
-        )
-        PulsoTextField(
-            value = clientSecret,
-            onValueChange = { clientSecret = it; message = null },
-            label = "Client Secret",
-            modifier = Modifier.fillMaxWidth(),
-            visualTransformation = PasswordVisualTransformation(),
-            keyboardType = KeyboardType.Password,
-        )
-        PrimaryButton(
-            text = "Guardar Strava",
-            onClick = {
-                scope.launch {
-                    val trimmedId = clientId.trim()
-                    val trimmedSecret = clientSecret.trim()
-                    val result = runCatching {
-                        container.settingsRepository.update {
-                            it.copy(
-                                stravaClientId = trimmedId.ifEmpty { null },
-                                stravaClientSecret = trimmedSecret.ifEmpty { null },
-                            )
-                        }
-                    }
-                    result.onSuccess {
-                        clientId = trimmedId
-                        clientSecret = trimmedSecret
-                        messageIsError = false
-                        message = "Credenciales de Strava guardadas"
-                    }.onFailure { error ->
-                        messageIsError = true
-                        message = "No se pudieron guardar las credenciales: " +
-                            (error.message ?: "error desconocido")
-                    }
-                }
-            },
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Text(
-            text = "Estado: ${if (connected) "Conectado" else "Sin conectar"}",
-            style = MaterialTheme.typography.bodyLarge,
-            fontWeight = FontWeight.SemiBold,
-            color = if (connected) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        SecondaryButton(
-            text = "Conectar Strava",
-            onClick = {
-                // TODO(Task 14): wire OAuth (Custom Tabs + loopback server + token exchange).
-                messageIsError = false
-                message = "La conexión con Strava todavía no está disponible en esta versión."
-            },
-            modifier = Modifier.fillMaxWidth(),
-        )
-        SecondaryButton(
-            text = "Desconectar",
-            onClick = {
-                scope.launch {
-                    val result = runCatching {
-                        container.settingsRepository.update {
-                            it.copy(
-                                stravaAccessToken = null,
-                                stravaRefreshToken = null,
-                                stravaExpiresAtSec = null,
-                            )
-                        }
-                    }
-                    result.onSuccess {
-                        messageIsError = false
-                        message = "Strava desconectado."
-                    }.onFailure { error ->
-                        messageIsError = true
-                        message = "No se pudo desconectar Strava: " +
-                            (error.message ?: "error desconocido")
-                    }
-                }
-            },
-            enabled = connected,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Text(
-            text = "Dominio de callback: localhost · Scope: activity:write",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        message?.let { current ->
-            Text(
-                text = current,
-                style = MaterialTheme.typography.bodyMedium,
-                color = if (messageIsError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-            )
-        }
     }
 }
 

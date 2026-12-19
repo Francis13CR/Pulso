@@ -38,13 +38,14 @@ object TcxWriter {
             .append("</TotalTimeSeconds>\n")
         sb.append("        <DistanceMeters>").append(formatDecimal(summary.distanceMeters, 3))
             .append("</DistanceMeters>\n")
-        summary.maxHr?.let {
-            sb.append("        <MaximumHeartRateBpm><Value>").append(it)
-                .append("</Value></MaximumHeartRateBpm>\n")
-        }
+        // Official TCX v2 Lap order: AverageHeartRateBpm precedes MaximumHeartRateBpm.
         summary.avgHr?.let {
             sb.append("        <AverageHeartRateBpm><Value>").append(it)
                 .append("</Value></AverageHeartRateBpm>\n")
+        }
+        summary.maxHr?.let {
+            sb.append("        <MaximumHeartRateBpm><Value>").append(it)
+                .append("</Value></MaximumHeartRateBpm>\n")
         }
         sb.append("        <Intensity>Active</Intensity>\n")
         sb.append("        <TriggerMethod>Manual</TriggerMethod>\n")

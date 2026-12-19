@@ -1,17 +1,9 @@
 package cr.pulso.app.ui
 
 import android.net.Uri
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -21,7 +13,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -31,12 +22,13 @@ import cr.pulso.app.AppContainer
 import cr.pulso.app.core.model.AppSettings
 import cr.pulso.app.ui.active.ActiveRunScreen
 import cr.pulso.app.ui.band.BandScreen
-import cr.pulso.app.ui.common.PulsoTopBar
-import cr.pulso.app.ui.common.SecondaryButton
 import cr.pulso.app.ui.free.FreeRunSetupScreen
+import cr.pulso.app.ui.history.HistoryScreen
+import cr.pulso.app.ui.history.SessionDetailScreen
 import cr.pulso.app.ui.home.HomeScreen
 import cr.pulso.app.ui.onboarding.OnboardingScreen
 import cr.pulso.app.ui.settings.SettingsScreen
+import cr.pulso.app.ui.summary.SummaryScreen
 import cr.pulso.app.ui.templates.TemplateEditorScreen
 import cr.pulso.app.ui.templates.TemplatesScreen
 
@@ -250,11 +242,26 @@ fun AppNav(
             val sessionId = entry.arguments?.getString(PulsoRoutes.ARG_SESSION_ID).orEmpty()
             SummaryScreen(
                 sessionId = sessionId,
-                onBack = { navController.popBackStack() },
+                container = container,
+                onOpenSettings = {
+                    navController.navigate(PulsoRoutes.SETTINGS) { launchSingleTop = true }
+                },
+                onDone = {
+                    navController.navigate(PulsoRoutes.HOME) {
+                        popUpTo(PulsoRoutes.HOME) { inclusive = true }
+                        launchSingleTop = true
+                    }
+                },
             )
         }
         composable(PulsoRoutes.HISTORY) {
-            HistoryScreen(onBack = { navController.popBackStack() })
+            HistoryScreen(
+                container = container,
+                onBack = { navController.popBackStack() },
+                onOpenSession = { sessionId ->
+                    navController.navigate(PulsoRoutes.sessionDetail(sessionId))
+                },
+            )
         }
         composable(
             route = PulsoRoutes.SESSION_DETAIL,
@@ -265,7 +272,19 @@ fun AppNav(
             val sessionId = entry.arguments?.getString(PulsoRoutes.ARG_SESSION_ID).orEmpty()
             SessionDetailScreen(
                 sessionId = sessionId,
+                container = container,
                 onBack = { navController.popBackStack() },
+                onOpenSettings = {
+                    navController.navigate(PulsoRoutes.SETTINGS) { launchSingleTop = true }
+                },
+                onDeleted = {
+                    if (!navController.popBackStack(PulsoRoutes.HISTORY, inclusive = false)) {
+                        navController.navigate(PulsoRoutes.HISTORY) {
+                            popUpTo(PulsoRoutes.HOME) { inclusive = false }
+                            launchSingleTop = true
+                        }
+                    }
+                },
             )
         }
         composable(PulsoRoutes.BAND) {
@@ -285,64 +304,4 @@ fun AppNav(
             )
         }
     }
-}
-
-// ---------- Placeholders for Task 14 ----------
-
-@Composable
-private fun PlaceholderScreen(
-    title: String,
-    onBack: () -> Unit,
-    detail: String? = null,
-) {
-    Scaffold(
-        topBar = { PulsoTopBar(title = title, onBack = onBack) },
-        containerColor = MaterialTheme.colorScheme.background,
-    ) { padding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding),
-            contentAlignment = Alignment.Center,
-        ) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.headlineSmall,
-                )
-                Text(
-                    text = "Próximamente",
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                if (!detail.isNullOrBlank()) {
-                    Text(
-                        text = detail,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Spacer(modifier = Modifier.height(8.dp))
-                SecondaryButton(text = "Volver", onClick = onBack)
-            }
-        }
-    }
-}
-
-@Composable
-private fun SummaryScreen(sessionId: String, onBack: () -> Unit) {
-    PlaceholderScreen(title = "Resumen", onBack = onBack, detail = sessionId.takeIf { it.isNotBlank() })
-}
-
-@Composable
-private fun HistoryScreen(onBack: () -> Unit) {
-    PlaceholderScreen(title = "Historial", onBack = onBack)
-}
-
-@Composable
-private fun SessionDetailScreen(sessionId: String, onBack: () -> Unit) {
-    PlaceholderScreen(title = "Detalle de sesión", onBack = onBack, detail = sessionId.takeIf { it.isNotBlank() })
 }
