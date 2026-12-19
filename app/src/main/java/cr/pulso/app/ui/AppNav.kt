@@ -105,8 +105,11 @@ fun AppNav(
         when (val request = navRequest) {
             null -> Unit
             is NavRequest.OpenSummary -> {
+                // Pop back to Home before pushing the summary: reusing a restored
+                // summary entry via launchSingleTop can leave it with a stale
+                // lifecycle after process death, so its data flow never starts.
                 navController.navigate(PulsoRoutes.summary(request.sessionId)) {
-                    launchSingleTop = true
+                    popUpTo(PulsoRoutes.HOME) { inclusive = false }
                 }
                 onNavRequestHandled()
             }
