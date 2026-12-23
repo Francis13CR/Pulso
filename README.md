@@ -58,7 +58,9 @@ Próximos pasos del proyecto: validar la subida real a Strava con cuentas propia
 
 Hay un **APK de depuración** disponible en la sección de releases:
 
-- https://github.com/Francis13CR/Pulso/releases/tag/v0.1.3-pruebas
+- https://github.com/Francis13CR/Pulso/releases/tag/v0.2.0-pruebas
+
+Desde la 0.2.0 el APK usa otra firma: Android no la instala encima de la 0.1.3 o anteriores. Hay que desinstalar primero la versión vieja, y eso **borra sus entrenamientos**; antes exportá el TCX de los que quieras conservar.
 
 Para instalarlo por adb:
 
