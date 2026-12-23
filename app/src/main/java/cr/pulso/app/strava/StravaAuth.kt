@@ -61,7 +61,7 @@ class StravaAuth(
         val response = try {
             http.newCall(request).execute()
         } catch (e: IOException) {
-            throw StravaException("No se pudo conectar con Strava para $action: ${e.message}")
+            throw StravaException("No se pudo conectar con Strava para $action: ${e.message}", retryable = true)
         }
         return try {
             response.use { resp ->
@@ -69,6 +69,7 @@ class StravaAuth(
                 if (!resp.isSuccessful) {
                     throw StravaException(
                         "Strava respondió HTTP ${resp.code} al $action: ${body.take(200)}",
+                        retryable = isTransientHttpError(resp.code),
                     )
                 }
                 val parsed = try {
@@ -91,7 +92,7 @@ class StravaAuth(
                 )
             }
         } catch (e: IOException) {
-            throw StravaException("No se pudo leer la respuesta de Strava al $action: ${e.message}")
+            throw StravaException("No se pudo leer la respuesta de Strava al $action: ${e.message}", retryable = true)
         }
     }
 

@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import cr.pulso.app.core.model.CalorieEstimator
 import cr.pulso.app.core.model.SessionMode
 import cr.pulso.app.core.model.SessionPlan
 import cr.pulso.app.core.model.SessionSummary
@@ -298,6 +299,62 @@ class SessionUploaderTest {
         val body = requests.single().body.readUtf8()
         assertTrue(body.contains("<Calories>0</Calories>"))
         assertTrue(body.contains("<HeartRateBpm><Value>141</Value></HeartRateBpm>"))
+    }
+
+    @Test
+    fun treadmillSessionsKeepTheirSpeedAndAreUploadedAsTrainer() = runBlocking {
+        val sessionId = "session-treadmill"
+        val summary = summary(sessionId).copy(treadmill = true)
+        repository.createSession(
+            SessionPlan(sessionId, SessionMode.FREE, "Cinta", treadmillSpeedKmh = 9.5),
+        )
+        repository.appendTrackPoints(
+            listOf(
+                TrackPointEntity(sessionId, 0, startMs, null, null, null, 0f, 1_000.0, 1_000, 140, null, 170),
+            ),
+        )
+        repository.finishSession(
+            sessionId, summary, emptyList(), "", summary.endedAtMs, trackDistanceFactor = 1.1,
+        )
+        assertEquals(9.5, repository.getSessionDetail(sessionId)!!.plan.treadmillSpeedKmh!!, 0.0)
+        assertEquals(1_100.0, repository.getTrackPoints(sessionId).single().distanceMeters, 0.001)
+        saveCredentials()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                requests.add(request)
+                return MockResponse().setBody("""{"id":13,"status":"ready","activity_id":558}""")
+            }
+        }
+
+        assertEquals(UploadOutcome.Success(558), uploader().upload(sessionId))
+
+        val body = requests.single().body.readUtf8()
+        assertTrue(Regex("name=\"trainer\"[^1]*Content-Length: 1\\s+1\\s").containsMatchIn(body))
+        assertFalse(body.contains("<Position>"))
+        assertTrue(body.contains("<RunCadence>85</RunCadence>"))
+    }
+
+    @Test
+    fun uploadSendsCaloriesEstimatedFromTheRunnerProfile() = runBlocking {
+        val sessionId = "session-calories"
+        val summary = createFinishedSessionWithTrackPoint(sessionId)
+        saveCredentials()
+        settingsRepository.update { it.copy(weightKg = 70.0, ageYears = 30, gender = "male") }
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                requests.add(request)
+                return MockResponse().setBody("""{"id":12,"status":"ready","activity_id":557}""")
+            }
+        }
+
+        assertEquals(UploadOutcome.Success(557), uploader().upload(sessionId))
+
+        val expected = CalorieEstimator.estimate(summary, settingsRepository.current())!!
+        assertTrue(expected > 0)
+        val body = requests.single().body.readUtf8()
+        assertTrue(body.contains("<Calories>$expected</Calories>"))
+        assertTrue(body.contains("<AverageHeartRateBpm><Value>150</Value></AverageHeartRateBpm>"))
+        assertTrue(body.contains("<HeartRateBpm><Value>140</Value></HeartRateBpm>"))
     }
 
     @Test

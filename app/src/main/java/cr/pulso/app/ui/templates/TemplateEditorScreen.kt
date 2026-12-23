@@ -41,11 +41,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cr.pulso.app.AppContainer
+import cr.pulso.app.core.model.AppSettings
 import cr.pulso.app.core.model.BlockType
+import cr.pulso.app.core.model.HrZone
 import cr.pulso.app.core.model.Measure
 import cr.pulso.app.core.model.TargetType
 import cr.pulso.app.core.model.WorkoutTemplate
+import cr.pulso.app.ui.common.HrZoneChips
 import cr.pulso.app.ui.common.OutlinedSectionCard
 import cr.pulso.app.ui.common.PrimaryButton
 import cr.pulso.app.ui.common.PulsoTextField
@@ -77,6 +81,10 @@ fun TemplateEditorScreen(
     onSaved: () -> Unit,
 ) {
     val repository = container.templateRepository
+    val settings by container.settingsRepository.settings.collectAsStateWithLifecycle(
+        initialValue = AppSettings(),
+    )
+    val zones = remember(settings.zones) { settings.zones.sortedBy { it.index } }
     var draft by rememberSaveable(templateId, stateSaver = TemplateDraftSaver) {
         mutableStateOf(
             if (templateId == null) {
@@ -330,6 +338,7 @@ fun TemplateEditorScreen(
                             index = index,
                             total = draft.blocks.size,
                             block = block,
+                            zones = zones,
                             showErrors = showErrors,
                             onUpdate = { updated -> updateBlock(index, updated) },
                             onMoveUp = { moveBlock(index, -1) },
@@ -360,6 +369,7 @@ private fun BlockEditorCard(
     index: Int,
     total: Int,
     block: BlockDraft,
+    zones: List<HrZone>,
     showErrors: Boolean,
     onUpdate: (BlockDraft) -> Unit,
     onMoveUp: () -> Unit,
@@ -686,6 +696,19 @@ private fun BlockEditorCard(
                         modifier = Modifier.weight(1f),
                     )
                 }
+                HrZoneChips(
+                    zones = zones,
+                    selectedLow = low,
+                    selectedHigh = high,
+                    onSelect = { zone ->
+                        onUpdate(
+                            block.copy(
+                                targetLowText = zone.low.toString(),
+                                targetHighText = zone.high.toString(),
+                            ),
+                        )
+                    },
+                )
                 if (showErrors && rangeError != null) {
                     Text(
                         text = rangeError,
@@ -789,6 +812,19 @@ private fun BlockEditorCard(
                         modifier = Modifier.weight(1f),
                     )
                 }
+                HrZoneChips(
+                    zones = zones,
+                    selectedLow = low,
+                    selectedHigh = high,
+                    onSelect = { zone ->
+                        onUpdate(
+                            block.copy(
+                                hrCheckLowText = zone.low.toString(),
+                                hrCheckHighText = zone.high.toString(),
+                            ),
+                        )
+                    },
+                )
                 if (showErrors && rangeError != null) {
                     Text(
                         text = rangeError,

@@ -6,6 +6,7 @@ import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
 import androidx.room.Relation
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
 internal val DbJson: Json = Json {
@@ -55,6 +56,7 @@ data class TemplateWithBlocks(
     val blocks: List<WorkoutBlockEntity>,
 )
 
+@Serializable
 @Entity(tableName = "sessions")
 data class SessionEntity(
     @PrimaryKey val id: String,
@@ -80,8 +82,10 @@ data class SessionEntity(
     val uploadError: String? = null,
     val tcxPath: String? = null,
     val lastUpdatedAtMs: Long,
+    val treadmillSpeedKmh: Double? = null,
 )
 
+@Serializable
 @Entity(
     tableName = "session_steps",
     primaryKeys = ["sessionId", "stepIndex"],
@@ -101,6 +105,7 @@ data class SessionStepEntity(
     val resultJson: String? = null,
 )
 
+@Serializable
 @Entity(
     tableName = "track_points",
     primaryKeys = ["sessionId", "idx"],
@@ -117,12 +122,13 @@ data class TrackPointEntity(
     val sessionId: String,
     val idx: Int,
     val timeMs: Long,
-    val latitude: Double,
-    val longitude: Double,
+    val latitude: Double?,
+    val longitude: Double?,
     val elevationM: Double?,
     val accuracyM: Float,
     val distanceMeters: Double,
     val activeTimeMs: Long,
     val heartRate: Int?,
     val stepIndex: Int?,
+    val cadence: Int? = null,
 )

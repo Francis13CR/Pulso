@@ -1,5 +1,13 @@
 package cr.pulso.app.ui.active
 
+import cr.pulso.app.ui.templates.parseDistanceInput
+import cr.pulso.app.ui.common.PulsoTextField
+import cr.pulso.app.core.model.Treadmill
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.layout.PaddingValues
 import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
@@ -77,8 +85,8 @@ private const val ACTION_DEBOUNCE_MS = 600L
 /**
  * Live workout screen (screen 4). Observes the bound [WorkoutService] state; never
  * evaluates alerts or draws a map. Back leaves the session running and returns home.
- * When the session finishes (manually, by completion or skipped last step) it navigates
- * once to Summary(sessionId). [finishConfirmRequested] carries the notification
+ * An interval plan that reaches its end keeps recording as a free run; when the user finishes
+ * the session it navigates once to Summary(sessionId). [finishConfirmRequested] carries the notification
  * «Finalizar» request so the same confirmation dialog is opened here.
  */
 @Composable
@@ -193,17 +201,33 @@ fun ActiveRunScreen(
         }
     }
 
+    val countdownSec = runState?.countdownSec
+    if (countdownSec != null) {
+        CountdownScreen(
+            title = activeSnapshot?.title.orEmpty(),
+            seconds = countdownSec,
+            onCancel = {
+                WorkoutService.sendAction(context, WorkoutService.ACTION_CANCEL_START)
+                onBack()
+            },
+        )
+        return
+    }
+
     if (activeSnapshot != null) {
         ActiveRunContent(
             snapshot = activeSnapshot,
             restored = runState?.restored == true,
             bandConnection = runState?.bandConnection ?: BandConnectionState.Disconnected,
             bandConfigured = !settings.bandAddress.isNullOrBlank(),
+            cadenceAvailable = runState?.cadenceAvailable == true,
             zones = settings.zones,
             showFinishDialog = finishDialogVisible,
             onShowFinishDialog = { finishDialogVisible = true },
             onDismissFinishDialog = { finishDialogVisible = false },
             onSendAction = { action -> sendAction(action) },
+            onAdjustSpeed = { delta -> WorkoutService.adjustTreadmillSpeed(context, delta) },
+            onConfirmFinish = { meters -> WorkoutService.confirmFinish(context, meters) },
             onBack = onBack,
         )
         return
@@ -246,11 +270,14 @@ private fun ActiveRunContent(
     restored: Boolean,
     bandConnection: BandConnectionState,
     bandConfigured: Boolean,
+    cadenceAvailable: Boolean,
     zones: List<HrZone>,
     showFinishDialog: Boolean,
     onShowFinishDialog: () -> Unit,
     onDismissFinishDialog: () -> Unit,
     onSendAction: (String) -> Unit,
+    onAdjustSpeed: (Double) -> Unit,
+    onConfirmFinish: (Double?) -> Unit,
     onBack: () -> Unit,
 ) {
     val isPaused = snapshot.status == SessionStatus.PAUSED
@@ -291,7 +318,7 @@ private fun ActiveRunContent(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             if (isPaused) {
-                PausedBanner()
+                PausedBanner(automatic = snapshot.autoPaused)
             }
             if (restored) {
                 Tag(
@@ -304,14 +331,22 @@ private fun ActiveRunContent(
             StatusWarnings(
                 bandConnection = bandConnection,
                 bandConfigured = bandConfigured,
-                gpsHasFix = snapshot.gpsHasFix,
+                gpsHasFix = snapshot.gpsHasFix || snapshot.treadmillSpeedKmh != null,
             )
             HeartRateBlock(snapshot = snapshot, zones = zones)
             MetricsRow(snapshot = snapshot)
+            snapshot.treadmillSpeedKmh?.let { speed ->
+                TreadmillSpeedCard(speedKmh = speed, onAdjust = onAdjustSpeed)
+            }
+            if (cadenceAvailable) {
+                CadenceRow(cadenceSpm = snapshot.cadenceSpm)
+            }
             if (isInterval) {
                 val step = snapshot.activeStep
                 if (step != null) {
                     IntervalStepCard(step = step, hrBpm = snapshot.hrBpm)
+                } else if (snapshot.planCompleted) {
+                    PlanCompletedCard(snapshot = snapshot)
                 }
             } else {
                 FreeGoalsCard(goals = snapshot.freeGoals, snapshot = snapshot)
@@ -319,7 +354,16 @@ private fun ActiveRunContent(
         }
     }
 
-    if (showFinishDialog) {
+    if (showFinishDialog && snapshot.treadmillSpeedKmh != null) {
+        TreadmillFinishDialog(
+            estimatedMeters = snapshot.distanceMeters,
+            onConfirm = { meters ->
+                onDismissFinishDialog()
+                onConfirmFinish(meters)
+            },
+            onDismiss = onDismissFinishDialog,
+        )
+    } else if (showFinishDialog) {
         ConfirmDialog(
             title = "¿Finalizar y guardar el entrenamiento?",
             message = "Se guardará lo registrado hasta ahora.",
@@ -330,6 +374,31 @@ private fun ActiveRunContent(
                 onSendAction(WorkoutService.ACTION_CONFIRM_FINISH)
             },
             onDismiss = onDismissFinishDialog,
+        )
+    }
+}
+
+@Composable
+private fun CountdownScreen(title: String, seconds: Int, onCancel: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .navigationBarsPadding()
+            .padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(24.dp, Alignment.CenterVertically),
+    ) {
+        Text(
+            text = title.ifBlank { "Entrenamiento" },
+            style = MaterialTheme.typography.headlineSmall,
+            textAlign = TextAlign.Center,
+        )
+        Text(text = "$seconds", style = PulsoNumberHuge)
+        Text(text = "Prepárate", style = MaterialTheme.typography.titleLarge)
+        SecondaryButton(
+            text = "Cancelar",
+            onClick = onCancel,
+            modifier = Modifier.fillMaxWidth(),
         )
     }
 }
@@ -385,7 +454,7 @@ private fun ActiveRunControls(
 }
 
 @Composable
-private fun PausedBanner() {
+private fun PausedBanner(automatic: Boolean) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(12.dp),
@@ -393,7 +462,7 @@ private fun PausedBanner() {
         contentColor = MaterialTheme.colorScheme.inverseOnSurface,
     ) {
         Text(
-            text = "PAUSADO",
+            text = if (automatic) "PAUSA AUTOMÁTICA" else "PAUSADO",
             style = MaterialTheme.typography.headlineMedium,
             fontWeight = FontWeight.Bold,
             textAlign = TextAlign.Center,
@@ -521,6 +590,144 @@ private fun MetricsRow(snapshot: SessionSnapshot) {
 }
 
 @Composable
+private fun TreadmillSpeedCard(speedKmh: Double, onAdjust: (Double) -> Unit) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+        ),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                text = "Velocidad de la cinta",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = "${Treadmill.format(speedKmh)} km/h",
+                style = PulsoNumberMedium,
+                maxLines = 1,
+                softWrap = false,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                listOf(-0.5 to "−0,5", -0.1 to "−0,1", 0.1 to "+0,1", 0.5 to "+0,5").forEach { (delta, label) ->
+                    OutlinedButton(
+                        onClick = { onAdjust(delta) },
+                        contentPadding = PaddingValues(0.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 52.dp),
+                    ) {
+                        Text(text = label, style = MaterialTheme.typography.titleMedium, maxLines = 1)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TreadmillFinishDialog(
+    estimatedMeters: Double,
+    onConfirm: (Double?) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    // The session keeps running behind the dialog, so the estimate shown is the one at opening.
+    val initialText = rememberSaveable { formatDistanceKm(estimatedMeters) }
+    var text by rememberSaveable { mutableStateOf(initialText) }
+    val meters = parseDistanceInput(text, DistanceUnit.KILOMETERS)
+    val unchanged = text.isBlank() || text == initialText
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = "¿Finalizar y guardar el entrenamiento?",
+                style = MaterialTheme.typography.headlineSmall,
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Escribe la distancia que marca la cinta para corregir ritmos y parciales, " +
+                        "o deja la estimada.",
+                    style = MaterialTheme.typography.bodyLarge,
+                )
+                PulsoTextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    label = "Distancia de la cinta (km)",
+                    isError = !unchanged && meters == null,
+                    supportingText = if (!unchanged && meters == null) "Usa un número mayor que 0 (ej. 5,2)." else null,
+                    keyboardType = KeyboardType.Decimal,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onConfirm(if (unchanged) null else meters?.toDouble()) },
+                enabled = unchanged || meters != null,
+            ) {
+                Text(text = "Finalizar", style = MaterialTheme.typography.labelLarge)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(text = "Cancelar", style = MaterialTheme.typography.labelLarge)
+            }
+        },
+    )
+}
+
+@Composable
+private fun CadenceRow(cadenceSpm: Int?) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+        ),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "Cadencia",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = cadenceSpm?.toString() ?: "--",
+                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                maxLines = 1,
+            )
+            Text(
+                text = "pasos/min",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
 private fun MetricCard(
     title: String,
     value: String,
@@ -638,6 +845,40 @@ private fun IntervalStepCard(step: ActiveStep, hrBpm: Int?) {
                     color = content.copy(alpha = 0.85f),
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun PlanCompletedCard(snapshot: SessionSnapshot) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+            contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+        ),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                text = "Entrenamiento completado",
+                style = MaterialTheme.typography.headlineSmall,
+            )
+            Text(
+                text = "+${formatDistanceKm(snapshot.extraDistanceMeters)} km · " +
+                    formatActiveTime(snapshot.extraTimeMs),
+                style = MaterialTheme.typography.headlineMedium,
+                fontWeight = FontWeight.Bold,
+            )
+            Text(
+                text = "Sigues en modo libre: todo se sigue sumando hasta que toques «Finalizar».",
+                style = MaterialTheme.typography.bodyLarge,
+            )
         }
     }
 }

@@ -10,6 +10,7 @@ import cr.pulso.app.core.model.RangeStats
 import cr.pulso.app.core.model.SessionMode
 import cr.pulso.app.core.model.StepResult
 import cr.pulso.app.core.model.StepSpec
+import cr.pulso.app.core.model.extraSegment
 import cr.pulso.app.data.SessionDetail
 import java.time.Instant
 import java.time.ZoneId
@@ -76,12 +77,16 @@ object TrainingAnalysisPrompt {
             appendLine(
                 "Modalidad: ${if (mode == SessionMode.INTERVAL) "Intervalos" else "Carrera libre"}",
             )
+            if (detail.plan.treadmillSpeedKmh != null) {
+                appendLine("Lugar: cinta de correr (ritmo según la velocidad de la cinta, sin GPS)")
+            }
             appendLine("Tiempo activo: ${formatActiveTime(activeTimeMs)}")
             appendLine("Tiempo en pausa: ${formatActiveTime(pausedMs)}")
             appendLine("Distancia: ${formatDistanceKm(distanceMeters)} km")
             avgPaceSecPerKm?.let { appendLine("Ritmo medio: ${formatPace(it)} /km") }
             avgHr?.let { appendLine("FC media: $it bpm") }
             maxHr?.let { appendLine("FC máxima: $it bpm") }
+            summary?.avgCadence?.let { appendLine("Cadencia media: $it pasos/min") }
 
             runnerProfileLine(ageYears, weightKg, heightCm, gender)?.let { profile ->
                 appendLine(profile)
@@ -110,6 +115,14 @@ object TrainingAnalysisPrompt {
                     val spec = detail.plan.steps.getOrNull(step.stepIndex)
                     appendStep(index, step, spec)
                 }
+                summary?.extraSegment()?.let { extra ->
+                    val pace = extra.avgPaceSecPerKm?.let { " · Ritmo medio: ${formatPace(it)} /km" }.orEmpty()
+                    appendLine(
+                        "Extra en modo libre tras completar el plan: " +
+                            "${formatActiveTime(extra.activeTimeMs)} · " +
+                            "${formatDistanceKm(extra.distanceMeters)} km$pace",
+                    )
+                }
             }
 
             if (splits.isNotEmpty()) {
@@ -120,6 +133,7 @@ object TrainingAnalysisPrompt {
                         add("Tiempo: ${formatActiveTime(split.splitTimeMs)}")
                         split.splitPaceSecPerKm?.let { add("Ritmo: ${formatPace(it)} /km") }
                         split.hrAtSplit?.let { add("FC: $it bpm") }
+                        split.avgCadence?.let { add("Cadencia: $it pasos/min") }
                     }
                     appendLine("Km ${split.kilometer}: ${parts.joinToString(" · ")}")
                 }
@@ -171,6 +185,7 @@ object TrainingAnalysisPrompt {
         step.avgPaceSecPerKm?.let { appendLine("  Ritmo medio: ${formatPace(it)} /km") }
         step.avgHr?.let { appendLine("  FC media: $it bpm") }
         step.maxHr?.let { appendLine("  FC máxima: $it bpm") }
+        step.avgCadence?.let { appendLine("  Cadencia media: $it pasos/min") }
         step.rangeStats?.let { stats ->
             val paceTarget = spec?.target is GoalTarget.Pace
             appendLine("  Tiempo en rango:")

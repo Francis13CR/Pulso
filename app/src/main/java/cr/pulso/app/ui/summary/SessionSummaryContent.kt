@@ -32,6 +32,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cr.pulso.app.AppContainer
 import cr.pulso.app.core.model.AppSettings
 import cr.pulso.app.core.model.BlockType
+import cr.pulso.app.core.model.CalorieEstimator
 import cr.pulso.app.core.model.FreeGoalsResult
 import cr.pulso.app.core.model.GoalTarget
 import cr.pulso.app.core.model.HrCheckStatus
@@ -42,6 +43,7 @@ import cr.pulso.app.core.model.SessionSummary
 import cr.pulso.app.core.model.StepResult
 import cr.pulso.app.core.model.StepSpec
 import cr.pulso.app.core.model.UploadStatus
+import cr.pulso.app.core.model.extraSegment
 import cr.pulso.app.data.SessionDetail
 import cr.pulso.app.data.SessionRepository
 import cr.pulso.app.data.SessionUploader
@@ -181,15 +183,7 @@ fun SessionSummaryContent(
     val settingsRepository = container.settingsRepository
     val settingsFlow = remember(settingsRepository) { settingsRepository.settings }
     val settings by settingsFlow.collectAsStateWithLifecycle<AppSettings?>(initialValue = null)
-    val uploader = remember(container) {
-        SessionUploader(
-            settingsRepository = container.settingsRepository,
-            sessionRepository = container.sessionRepository,
-            stravaAuth = container.stravaAuth,
-            stravaClient = container.stravaClient,
-            filesDir = context.applicationContext.filesDir,
-        )
-    }
+    val uploader = container.sessionUploader
     val scope = rememberCoroutineScope()
     val sessionId = session.id
     var uploading by remember(sessionId) { mutableStateOf(false) }
@@ -254,6 +248,7 @@ fun SessionSummaryContent(
                     sessionRepository = container.sessionRepository,
                     detail = detail,
                     filesDir = context.applicationContext.filesDir,
+                    settings = container.settingsRepository.current(),
                 )
                 val file = result.getOrNull()
                 if (file == null) {
@@ -287,7 +282,7 @@ fun SessionSummaryContent(
             }
         } else {
             SectionTitle("Totales")
-            TotalsCard(summary)
+            TotalsCard(summary, settings)
 
             if (summary.mode == SessionMode.FREE) {
                 SectionTitle("Objetivos")
@@ -295,7 +290,10 @@ fun SessionSummaryContent(
             } else {
                 SectionTitle("Pasos")
                 StepsCard(summary, detail.plan.steps)
+                RoutineComparisonSection(detail, summary, container.sessionRepository)
             }
+
+            SessionAnalysisSection(detail, summary, container.sessionRepository, settings?.zones)
 
             SectionTitle("Splits por km")
             SplitsCard(summary)
@@ -366,7 +364,7 @@ private fun parseUploadStatus(raw: String): UploadStatus =
     runCatching { UploadStatus.valueOf(raw) }.getOrDefault(UploadStatus.NOT_UPLOADED)
 
 @Composable
-private fun SectionTitle(text: String) {
+internal fun SectionTitle(text: String) {
     Text(
         text = text,
         style = MaterialTheme.typography.titleLarge,
@@ -382,7 +380,12 @@ private fun HeaderCard(detail: SessionDetail, summary: SessionSummary?) {
         ?: detail.session.endedAtMs
         ?: detail.session.lastUpdatedAtMs
     val mode = summary?.mode ?: detail.plan.mode
-    val modeLabel = if (mode == SessionMode.INTERVAL) "Intervalos" else "Corrida libre"
+    val treadmill = detail.plan.treadmillSpeedKmh != null
+    val modeLabel = when {
+        mode == SessionMode.INTERVAL -> if (treadmill) "Intervalos en cinta" else "Intervalos"
+        treadmill -> "Cinta"
+        else -> "Corrida libre"
+    }
     OutlinedSectionCard {
         Text(
             text = title.ifBlank { "Entrenamiento" },
@@ -403,7 +406,10 @@ private fun HeaderCard(detail: SessionDetail, summary: SessionSummary?) {
 }
 
 @Composable
-private fun TotalsCard(summary: SessionSummary) {
+private fun TotalsCard(summary: SessionSummary, settings: AppSettings?) {
+    val calories = settings?.let {
+        CalorieEstimator.estimate(summary.distanceMeters, summary.activeTimeMs, summary.avgHr, it)
+    }
     OutlinedSectionCard {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -457,6 +463,28 @@ private fun TotalsCard(summary: SessionSummary) {
                     modifier = Modifier.weight(1f),
                 )
             }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            MetricCell(
+                label = "Calorías (estimadas)",
+                value = calories?.let { "$it kcal" } ?: "--",
+                modifier = Modifier.weight(1f),
+            )
+            MetricCell(
+                label = "Cadencia media",
+                value = summary.avgCadence?.let { "$it pasos/min" } ?: "--",
+                modifier = Modifier.weight(1f),
+            )
+        }
+        if (settings != null && settings.weightKg == null) {
+            Text(
+                text = "Agrega tu peso en Ajustes → Análisis con IA para estimar las calorías.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }
@@ -611,6 +639,21 @@ private fun StepsCard(summary: SessionSummary, specs: List<StepSpec>) {
                 HorizontalDivider()
             }
         }
+        summary.extraSegment()?.let { extra ->
+            HorizontalDivider()
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(text = "Extra en modo libre", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    text = "Tiempo activo: ${formatActiveTime(extra.activeTimeMs)} · " +
+                        "${formatDistanceKm(extra.distanceMeters)} km",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Text(
+                    text = "Ritmo medio: ${formatPace(extra.avgPaceSecPerKm)} /km",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+        }
     }
 }
 
@@ -669,6 +712,12 @@ private fun StepBlock(step: StepResult, spec: StepSpec?) {
         Text(text = metricsLine, style = MaterialTheme.typography.bodyMedium)
         step.maxHr?.let { maxHr ->
             Text(text = "FC máxima: $maxHr bpm", style = MaterialTheme.typography.bodyMedium)
+        }
+        step.avgCadence?.let { cadence ->
+            Text(
+                text = "Cadencia media: $cadence pasos/min",
+                style = MaterialTheme.typography.bodyMedium,
+            )
         }
         val rep = step.repResult
         if (rep != null) {
@@ -743,6 +792,13 @@ private fun SplitsCard(summary: SessionSummary) {
                     split.hrAtSplit?.let { hr ->
                         Text(
                             text = "FC: $hr bpm",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    split.avgCadence?.let { cadence ->
+                        Text(
+                            text = "Cadencia: $cadence pasos/min",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

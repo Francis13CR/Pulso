@@ -5,6 +5,7 @@ import cr.pulso.app.core.model.GoalTarget
 import cr.pulso.app.core.model.Measure
 import cr.pulso.app.core.model.StepSpec
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Test
 
 class VoiceTextsTest {
@@ -27,10 +28,28 @@ class VoiceTextsTest {
     )
 
     @Test
-    fun formatPaceFormatsMinutesAndSeconds() {
-        assertEquals("5:50", VoiceTexts.formatPace(350))
-        assertEquals("66:40", VoiceTexts.formatPace(4000))
-        assertEquals("1:05", VoiceTexts.formatPace(65))
+    fun speakPaceSpellsOutMinutesAndSeconds() {
+        assertEquals("5 minutos por kilómetro", VoiceTexts.speakPace(300))
+        assertEquals("5 minutos 50 segundos por kilómetro", VoiceTexts.speakPace(350))
+        assertEquals("6 minutos 5 segundos por kilómetro", VoiceTexts.speakPace(365))
+    }
+
+    @Test
+    fun noSpokenPaceLooksLikeATimeOfDay() {
+        val pace = GoalTarget.Pace(300, 360)
+        val spoken = listOf(
+            VoiceTexts.paceFast(280, 300, 360),
+            VoiceTexts.paceSlow(400, 300, 360),
+            VoiceTexts.paceRepeatFast(280),
+            VoiceTexts.paceRepeatSlow(400),
+            VoiceTexts.split(1, 300_000, 300, 150),
+            VoiceTexts.split(1, 420_000, 300, 150),
+            VoiceTexts.stepStart(step(target = pace)),
+            VoiceTexts.stepResult("Serie 1", 300, 150, null, null, null),
+        )
+        spoken.forEach { text ->
+            assertFalse("Suena como una hora: $text", Regex("\\d:\\d").containsMatchIn(text))
+        }
     }
 
     @Test
@@ -81,19 +100,21 @@ class VoiceTextsTest {
     @Test
     fun paceRangeMessagesUseTuteoNeutral() {
         assertEquals(
-            "Vas rápido: 5:40. Baja a 5:50–6:05.",
+            "Vas rápido: 5 minutos 40 segundos por kilómetro. " +
+                "Baja a entre 5 minutos 50 segundos y 6 minutos 5 segundos por kilómetro.",
             VoiceTexts.paceFast(340, 350, 365),
         )
         assertEquals(
-            "Vas lento: 6:12. Sube a 5:50–6:05.",
+            "Vas lento: 6 minutos 12 segundos por kilómetro. " +
+                "Sube a entre 5 minutos 50 segundos y 6 minutos 5 segundos por kilómetro.",
             VoiceTexts.paceSlow(372, 350, 365),
         )
         assertEquals(
-            "Sigue rápido: 5:40. Baja el ritmo.",
+            "Sigue rápido: 5 minutos 40 segundos por kilómetro. Baja el ritmo.",
             VoiceTexts.paceRepeatFast(340),
         )
         assertEquals(
-            "Sigue lento: 6:12. Sube el ritmo.",
+            "Sigue lento: 6 minutos 12 segundos por kilómetro. Sube el ritmo.",
             VoiceTexts.paceRepeatSlow(372),
         )
     }
@@ -107,15 +128,16 @@ class VoiceTextsTest {
     @Test
     fun splitIncludesOptionalPaceAndHeartRate() {
         assertEquals(
-            "1 kilómetro, 6:05, ritmo 6:05, FC 146.",
+            "1 kilómetro, ritmo 6 minutos 5 segundos por kilómetro, FC 146.",
             VoiceTexts.split(1, 365_000, 365, 146),
         )
         assertEquals(
-            "1 kilómetro, 6:05.",
+            "1 kilómetro, 6 minutos 5 segundos.",
             VoiceTexts.split(1, 365_000, null, null),
         )
         assertEquals(
-            "2 kilómetros, 1:01:05, ritmo 6:05, FC 150.",
+            "2 kilómetros, 1 hora 1 minuto 5 segundos, " +
+                "ritmo 6 minutos 5 segundos por kilómetro, FC 150.",
             VoiceTexts.split(2, 3_665_000, 365, 150),
         )
     }
@@ -129,7 +151,7 @@ class VoiceTextsTest {
             ),
         )
         assertEquals(
-            "Serie 1 de 4, 3 minutos a 5:50 a 6:05.",
+            "Serie 1 de 4, 3 minutos, ritmo entre 5 minutos 50 segundos y 6 minutos 5 segundos por kilómetro.",
             VoiceTexts.stepStart(
                 step(
                     repetition = 1,
@@ -162,7 +184,7 @@ class VoiceTextsTest {
             ),
         )
         assertEquals(
-            "Trabajo, 400 metros a 5:50 a 6:05.",
+            "Trabajo, 400 metros, ritmo entre 5 minutos 50 segundos y 6 minutos 5 segundos por kilómetro.",
             VoiceTexts.stepStart(
                 step(
                     measure = Measure.DISTANCE,
@@ -198,19 +220,19 @@ class VoiceTextsTest {
     @Test
     fun stepResultCombinesPaceHeartRateCheckAndNextStep() {
         assertEquals(
-            "Serie 2 lista: ritmo 5:57, FC 183, dentro de 180 a 186. Descanso, 2 minutos.",
+            "Serie 2 lista: ritmo 5 minutos 57 segundos por kilómetro, FC 183, dentro de 180 a 186. Descanso, 2 minutos.",
             VoiceTexts.stepResult("Serie 2", 357, 183, 180, 186, "Descanso, 2 minutos."),
         )
         assertEquals(
-            "Serie 2 lista: ritmo 5:57, FC 178, por debajo de 180 a 186.",
+            "Serie 2 lista: ritmo 5 minutos 57 segundos por kilómetro, FC 178, por debajo de 180 a 186.",
             VoiceTexts.stepResult("Serie 2", 357, 178, 180, 186, null),
         )
         assertEquals(
-            "Serie 2 lista: ritmo 5:57, FC 190, por encima de 180 a 186.",
+            "Serie 2 lista: ritmo 5 minutos 57 segundos por kilómetro, FC 190, por encima de 180 a 186.",
             VoiceTexts.stepResult("Serie 2", 357, 190, 180, 186, null),
         )
         assertEquals(
-            "Serie 2 lista: ritmo 5:57, sin dato de FC.",
+            "Serie 2 lista: ritmo 5 minutos 57 segundos por kilómetro, sin dato de FC.",
             VoiceTexts.stepResult("Serie 2", 357, null, 180, 186, null),
         )
         assertEquals(
@@ -218,14 +240,17 @@ class VoiceTextsTest {
             VoiceTexts.stepResult("Serie 2", null, 183, null, null, null),
         )
         assertEquals(
-            "Serie 2 lista: ritmo 5:57. Descanso, 2 minutos.",
+            "Serie 2 lista: ritmo 5 minutos 57 segundos por kilómetro. Descanso, 2 minutos.",
             VoiceTexts.stepResult("Serie 2", 357, null, null, null, "Descanso, 2 minutos."),
         )
     }
 
     @Test
     fun fixedSessionAndBandMessages() {
-        assertEquals("Entrenamiento completado.", VoiceTexts.sessionComplete())
+        assertEquals(
+            "Entrenamiento completado. Sigues en modo libre hasta que finalices.",
+            VoiceTexts.sessionComplete(),
+        )
         assertEquals("Se perdió la banda.", VoiceTexts.bandLost())
         assertEquals("Banda reconectada.", VoiceTexts.bandReconnected())
     }

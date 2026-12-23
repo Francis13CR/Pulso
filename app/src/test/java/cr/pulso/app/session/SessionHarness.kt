@@ -23,6 +23,7 @@ class SessionHarness(
 ) : SessionListener {
     val voices = mutableListOf<VoiceCue>()
     val vibrations = mutableListOf<VibrateKind>()
+    val beeps = mutableListOf<BeepKind>()
     val trackPoints = mutableListOf<TrackPointRecord>()
     val states = mutableListOf<SessionSnapshot>()
     val summaries = mutableListOf<SessionSummary>()
@@ -33,6 +34,10 @@ class SessionHarness(
 
     override fun onVibrate(kind: VibrateKind) {
         vibrations += kind
+    }
+
+    override fun onBeep(kind: BeepKind) {
+        beeps += kind
     }
 
     override fun onTrackPoint(point: TrackPointRecord) {

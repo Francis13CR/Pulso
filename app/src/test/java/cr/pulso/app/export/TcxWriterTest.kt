@@ -93,6 +93,53 @@ class TcxWriterTest {
     private fun Element.textOf(tag: String): String = requiredChild(tag).textContent
 
     @Test
+    fun treadmillPointsHaveDistanceAndHeartRateButNoPosition() {
+        val points = listOf(
+            point(timeMs = startMs, distanceMeters = 0.0).copy(latitude = null, longitude = null),
+            point(timeMs = startMs + 1_000, distanceMeters = 3.0).copy(latitude = null, longitude = null),
+        )
+        val doc = parse(TcxWriter.write(summary(), points))
+        assertEquals(0, doc.childrenByTag("Position").size)
+        val last = doc.childrenByTag("Trackpoint").last()
+        assertEquals("3", last.textOf("DistanceMeters"))
+        assertEquals("140", last.requiredChild("HeartRateBpm").textOf("Value"))
+    }
+
+    @Test
+    fun writesRunCadenceAsStridesOfOneFoot() {
+        val points = listOf(
+            point(timeMs = startMs, distanceMeters = 0.0).copy(cadence = 172),
+            point(timeMs = startMs + 1_000, distanceMeters = 3.0).copy(cadence = 175),
+            point(timeMs = startMs + 2_000, distanceMeters = 6.0),
+        )
+        val trackpoints = parse(TcxWriter.write(summary(), points)).childrenByTag("Trackpoint")
+
+        // Without a previous point there is no speed, but cadence is still exported.
+        val first = trackpoints[0].childrenByTag("TPX").single()
+        assertEquals("86", first.textOf("RunCadence"))
+        assertEquals(0, first.childrenByTag("Speed").size)
+
+        // Schema order inside <TPX>: Speed, then RunCadence.
+        val second = trackpoints[1].childrenByTag("TPX").single()
+        assertTrue(second.textContent.trim().startsWith("3"))
+        assertEquals("88", second.textOf("RunCadence"))
+
+        assertEquals(0, trackpoints[2].childrenByTag("RunCadence").size)
+    }
+
+    @Test
+    fun writesTheEstimatedCaloriesWithinTheSchemaRange() {
+        fun calories(kcal: Int?): String =
+            parse(TcxWriter.write(summary(), listOf(point(timeMs = startMs)), kcal))
+                .childrenByTag("Calories").single().textContent
+
+        assertEquals("373", calories(373))
+        assertEquals("0", calories(null))
+        assertEquals("0", calories(-5))
+        assertEquals("65535", calories(70_000))
+    }
+
+    @Test
     fun writesValidTcxWithLapSummaryAndOrderedTrackpoints() {
         val points = listOf(
             point(timeMs = startMs + 1000, latitude = -34.6037, longitude = -58.3816, elevationM = 25.5, distanceMeters = 10.0, heartRate = 140),
@@ -117,7 +164,7 @@ class TcxWriterTest {
         assertEquals("178", lap.requiredChild("MaximumHeartRateBpm").textOf("Value"))
         assertEquals("152", lap.requiredChild("AverageHeartRateBpm").textOf("Value"))
         // TCX v2 schema order inside <Lap>: Calories, AverageHeartRateBpm, MaximumHeartRateBpm.
-        // Calories is required by the schema even though Pulso does not estimate it.
+        // Calories is required by the schema, so it is 0 when there is no estimate.
         val lapChildNames = (0 until lap.childNodes.length)
             .map { lap.childNodes.item(it) }
             .filterIsInstance<Element>()

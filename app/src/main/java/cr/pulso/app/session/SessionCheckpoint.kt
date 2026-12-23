@@ -1,5 +1,6 @@
 package cr.pulso.app.session
 
+import cr.pulso.app.cadence.CadenceTotals
 import cr.pulso.app.core.model.KilometerSplit
 import cr.pulso.app.core.model.SessionStatus
 import cr.pulso.app.core.model.StepResult
@@ -39,4 +40,10 @@ data class EngineCheckpoint(
     val skippedAny: Boolean,
     val finishedByCompletion: Boolean,
     val gpsHasFix: Boolean,
+    val sessionCadence: CadenceTotals = CadenceTotals(),
+    val stepCadence: CadenceTotals = CadenceTotals(),
+    val splitCadence: CadenceTotals = CadenceTotals(),
+    val autoPaused: Boolean = false,
+    val treadmillSpeedKmh: Double? = null,
+    val treadmillBlockSpeeds: Map<String, Double> = emptyMap(),
 )

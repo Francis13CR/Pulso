@@ -5,6 +5,7 @@ import cr.pulso.app.core.model.UploadStatus
 import cr.pulso.app.export.TcxExport
 import cr.pulso.app.strava.StravaAuth
 import cr.pulso.app.strava.StravaClient
+import cr.pulso.app.strava.StravaException
 import cr.pulso.app.strava.UploadOutcome
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -140,11 +141,17 @@ class SessionUploader(
                 }
             } catch (e: CancellationException) {
                 throw e
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                val offline = e is StravaException && e.retryable
                 return fail(
                     sessionId,
                     claimedAtMs,
-                    "No se pudo renovar la sesión de Strava. Vuelve a conectar en Ajustes.",
+                    if (offline) {
+                        "No se pudo contactar a Strava. Reintenta."
+                    } else {
+                        "No se pudo renovar la sesión de Strava. Vuelve a conectar en Ajustes."
+                    },
+                    retryable = offline,
                 )
             }
             try {
@@ -169,7 +176,7 @@ class SessionUploader(
             accessToken
         }
 
-        val tcxFile = TcxExport.resolveTcxFile(sessionRepository, detail, filesDir).getOrElse {
+        val tcxFile = TcxExport.resolveTcxFile(sessionRepository, detail, filesDir, settings).getOrElse {
             return fail(sessionId, claimedAtMs, "No se pudo generar el archivo TCX.")
         }
 
@@ -183,12 +190,13 @@ class SessionUploader(
                     tcxFile = tcxFile,
                     name = name,
                     externalId = externalId,
+                    treadmill = detail.plan.treadmillSpeedKmh != null,
                 )
             }
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            return fail(sessionId, claimedAtMs, "Sin conexión o error de red al subir a Strava. Reintenta.")
+            return fail(sessionId, claimedAtMs, "Sin conexión o error de red al subir a Strava. Reintenta.", retryable = true)
         }
 
         return when (outcome) {
@@ -215,7 +223,7 @@ class SessionUploader(
                     activityId = null,
                     error = message,
                 )
-                UploadOutcome.Error(message = message, duplicate = outcome.duplicate)
+                UploadOutcome.Error(message, outcome.duplicate, outcome.retryable)
             }
             is UploadOutcome.Timeout -> {
                 persistTerminal(
@@ -234,6 +242,7 @@ class SessionUploader(
         sessionId: String,
         claimedAtMs: Long,
         message: String,
+        retryable: Boolean = false,
     ): UploadOutcome.Error {
         persistTerminal(
             sessionId = sessionId,
@@ -242,7 +251,7 @@ class SessionUploader(
             activityId = null,
             error = message,
         )
-        return UploadOutcome.Error(message)
+        return UploadOutcome.Error(message, retryable = retryable)
     }
 
     /** Fenced terminal write for the attempt that claimed the row at [claimedAtMs]. */

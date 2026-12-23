@@ -16,6 +16,7 @@ import cr.pulso.app.core.model.AppSettings
 import cr.pulso.app.core.model.DEFAULT_OPENCODE_GO_MODEL
 import cr.pulso.app.core.model.DEFAULT_ZONES
 import cr.pulso.app.core.model.HrZone
+import cr.pulso.app.core.model.Treadmill
 import cr.pulso.app.core.model.Zones
 import cr.pulso.app.data.db.DbJson
 import kotlinx.coroutines.flow.Flow
@@ -35,6 +36,14 @@ private object PreferencesKeys {
     val VIBRATION_ENABLED = booleanPreferencesKey("vibration_enabled")
     val REPEAT_INTERVAL_MS = longPreferencesKey("repeat_interval_ms")
     val KM_SPLITS_ENABLED = booleanPreferencesKey("km_splits_enabled")
+    val MIN_CADENCE_SPM = intPreferencesKey("min_cadence_spm")
+    val TREADMILL_SPEED_KMH = doublePreferencesKey("treadmill_speed_kmh")
+    val AUTO_PAUSE = booleanPreferencesKey("auto_pause")
+    val STEP_COUNTDOWN = booleanPreferencesKey("step_countdown")
+    val START_COUNTDOWN_SEC = intPreferencesKey("start_countdown_sec")
+    val METRONOME_SPM = intPreferencesKey("metronome_spm")
+    val AUTO_UPLOAD_STRAVA = booleanPreferencesKey("auto_upload_strava")
+    val LAST_BACKUP_AT_MS = longPreferencesKey("last_backup_at_ms")
     val BAND_ADDRESS = stringPreferencesKey("band_address")
     val BAND_NAME = stringPreferencesKey("band_name")
     val STRAVA_CLIENT_ID = stringPreferencesKey("strava_client_id")
@@ -92,6 +101,15 @@ class SettingsRepository(
             vibrationEnabled = this[PreferencesKeys.VIBRATION_ENABLED] ?: true,
             repeatIntervalMs = this[PreferencesKeys.REPEAT_INTERVAL_MS] ?: 60_000L,
             kmSplitsEnabled = this[PreferencesKeys.KM_SPLITS_ENABLED] ?: true,
+            minCadenceSpm = this[PreferencesKeys.MIN_CADENCE_SPM],
+            treadmillSpeedKmh = this[PreferencesKeys.TREADMILL_SPEED_KMH]
+                ?: Treadmill.DEFAULT_SPEED_KMH,
+            autoPauseEnabled = this[PreferencesKeys.AUTO_PAUSE] ?: true,
+            stepCountdownEnabled = this[PreferencesKeys.STEP_COUNTDOWN] ?: true,
+            startCountdownSec = this[PreferencesKeys.START_COUNTDOWN_SEC] ?: 5,
+            metronomeSpm = this[PreferencesKeys.METRONOME_SPM],
+            autoUploadStrava = this[PreferencesKeys.AUTO_UPLOAD_STRAVA] ?: true,
+            lastBackupAtMs = this[PreferencesKeys.LAST_BACKUP_AT_MS],
             bandAddress = this[PreferencesKeys.BAND_ADDRESS],
             bandName = this[PreferencesKeys.BAND_NAME],
             stravaClientId = this[PreferencesKeys.STRAVA_CLIENT_ID],
@@ -116,6 +134,14 @@ class SettingsRepository(
         this[PreferencesKeys.VIBRATION_ENABLED] = settings.vibrationEnabled
         this[PreferencesKeys.REPEAT_INTERVAL_MS] = settings.repeatIntervalMs
         this[PreferencesKeys.KM_SPLITS_ENABLED] = settings.kmSplitsEnabled
+        writeNullable(PreferencesKeys.MIN_CADENCE_SPM, settings.minCadenceSpm)
+        this[PreferencesKeys.TREADMILL_SPEED_KMH] = settings.treadmillSpeedKmh
+        this[PreferencesKeys.AUTO_PAUSE] = settings.autoPauseEnabled
+        this[PreferencesKeys.STEP_COUNTDOWN] = settings.stepCountdownEnabled
+        this[PreferencesKeys.START_COUNTDOWN_SEC] = settings.startCountdownSec
+        writeNullable(PreferencesKeys.METRONOME_SPM, settings.metronomeSpm)
+        this[PreferencesKeys.AUTO_UPLOAD_STRAVA] = settings.autoUploadStrava
+        writeNullable(PreferencesKeys.LAST_BACKUP_AT_MS, settings.lastBackupAtMs)
         writeNullable(PreferencesKeys.BAND_ADDRESS, settings.bandAddress)
         writeNullable(PreferencesKeys.BAND_NAME, settings.bandName)
         writeNullable(PreferencesKeys.STRAVA_CLIENT_ID, settings.stravaClientId)

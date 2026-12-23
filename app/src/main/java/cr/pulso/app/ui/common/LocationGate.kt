@@ -19,6 +19,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import cr.pulso.app.cadence.hasStepDetector
+import cr.pulso.app.data.activityRecognitionPermissions
+import cr.pulso.app.data.hasActivityRecognitionPermission
 import cr.pulso.app.data.hasLocationPermission
 import cr.pulso.app.data.hasPreciseLocationPermission
 import cr.pulso.app.data.locationPermissions
@@ -29,6 +32,9 @@ import cr.pulso.app.data.locationPermissions
  * or opens the system permission request and runs the pending action only once fine
  * location is granted. Coarse-only is not accepted; permanently denied directs the
  * user to the app's system settings.
+ *
+ * The physical-activity permission (cadence) is asked for in the same step, but it is
+ * optional: the run starts whatever the answer is.
  */
 class LocationPermissionGate internal constructor(
     val fineGranted: Boolean,
@@ -74,6 +80,21 @@ fun rememberLocationPermissionGate(): LocationPermissionGate {
         }
     }
 
+    val activityLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) {
+        val action = pendingAction
+        pendingAction = null
+        action?.invoke()
+    }
+
+    fun missingActivityPermissions(): Array<String> =
+        if (hasActivityRecognitionPermission(context) || !hasStepDetector(context)) {
+            emptyArray()
+        } else {
+            activityRecognitionPermissions()
+        }
+
     return LocationPermissionGate(
         fineGranted = fineGranted,
         coarseOnly = coarseOnly,
@@ -81,7 +102,15 @@ fun rememberLocationPermissionGate(): LocationPermissionGate {
         permanentlyDenied = permanentlyDenied,
         requestOrStart = { onGranted ->
             when {
-                fineGranted -> onGranted()
+                fineGranted -> {
+                    val missing = missingActivityPermissions()
+                    if (missing.isEmpty()) {
+                        onGranted()
+                    } else {
+                        pendingAction = onGranted
+                        activityLauncher.launch(missing)
+                    }
+                }
                 permanentlyDenied -> {
                     pendingAction = null
                     denied = true
@@ -90,7 +119,7 @@ fun rememberLocationPermissionGate(): LocationPermissionGate {
                 else -> {
                     pendingAction = onGranted
                     denied = true
-                    launcher.launch(locationPermissions())
+                    launcher.launch(locationPermissions() + missingActivityPermissions())
                 }
             }
         },

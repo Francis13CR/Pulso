@@ -29,6 +29,7 @@ import cr.pulso.app.ui.common.OutlinedSectionCard
 import cr.pulso.app.ui.common.PrimaryButton
 import cr.pulso.app.ui.common.PulsoTextField
 import cr.pulso.app.ui.common.SecondaryButton
+import cr.pulso.app.ui.common.SwitchRow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -127,6 +128,17 @@ internal fun StravaSettingsSection(
             } else {
                 MaterialTheme.colorScheme.onSurfaceVariant
             },
+        )
+        SwitchRow(
+            title = "Subir automáticamente",
+            checked = settings.autoUploadStrava,
+            onCheckedChange = { value ->
+                scope.launch {
+                    runCatching { container.settingsRepository.update { it.copy(autoUploadStrava = value) } }
+                }
+            },
+            description = "Con Strava conectado, sube cada entrenamiento al terminarlo. Sin internet, " +
+                "espera a que vuelva. No sube los de menos de 2 minutos o 200 m.",
         )
         if (connecting) {
             Row(

@@ -32,6 +32,7 @@ data class StepResult(
     val maxHr: Int?,
     val rangeStats: RangeStats?,
     val repResult: RepResult?,
+    val avgCadence: Int? = null,
 )
 
 @Serializable
@@ -48,6 +49,7 @@ data class KilometerSplit(
     val splitTimeMs: Long,
     val splitPaceSecPerKm: Int?,
     val hrAtSplit: Int?,
+    val avgCadence: Int? = null,
 )
 
 @Serializable
@@ -68,4 +70,25 @@ data class SessionSummary(
     val splits: List<KilometerSplit>,
     val completedAllSteps: Boolean,
     val finishedByCompletion: Boolean,
+    val avgCadence: Int? = null,
+    val treadmill: Boolean = false,
 )
+
+/** What was recorded after the last planned step, while the session continued as a free run. */
+data class ExtraSegment(
+    val activeTimeMs: Long,
+    val distanceMeters: Double,
+    val avgPaceSecPerKm: Int?,
+)
+
+fun SessionSummary.extraSegment(): ExtraSegment? {
+    if (mode != SessionMode.INTERVAL || steps.isEmpty()) return null
+    val timeMs = activeTimeMs - steps.sumOf { it.activeTimeMs }
+    if (timeMs < 1_000L) return null
+    val meters = (distanceMeters - steps.sumOf { it.distanceMeters }).coerceAtLeast(0.0)
+    return ExtraSegment(
+        activeTimeMs = timeMs,
+        distanceMeters = meters,
+        avgPaceSecPerKm = if (meters >= 1.0) Math.round(timeMs / meters).toInt() else null,
+    )
+}

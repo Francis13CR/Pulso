@@ -1,5 +1,9 @@
 package cr.pulso.app.ui.templates
 
+import androidx.compose.runtime.saveable.rememberSaveable
+import cr.pulso.app.ui.common.TreadmillOption
+import cr.pulso.app.core.model.Treadmill
+import cr.pulso.app.core.model.AppSettings
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -64,6 +68,12 @@ fun TemplatesScreen(
     val gate = rememberLocationPermissionGate()
     val scope = rememberCoroutineScope()
 
+    val settingsFlow = remember(container) { container.settingsRepository.settings }
+    val settings by settingsFlow.collectAsStateWithLifecycle(initialValue = AppSettings())
+    var treadmill by rememberSaveable { mutableStateOf(false) }
+    var speedInput by rememberSaveable { mutableStateOf<String?>(null) }
+    val speedText = speedInput ?: Treadmill.format(settings.treadmillSpeedKmh)
+
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var pendingDelete by remember { mutableStateOf<WorkoutTemplate?>(null) }
 
@@ -73,13 +83,24 @@ fun TemplatesScreen(
             errorMessage = "La plantilla no es válida: ${validationErrors.joinToString("; ")}"
             return
         }
+        val speedKmh = if (treadmill) Treadmill.parse(speedText) else null
+        if (treadmill && speedKmh == null) {
+            errorMessage = "Corrige la velocidad de la cinta para poder iniciar."
+            return
+        }
         errorMessage = null
+        speedKmh?.let { speed ->
+            container.appScope.launch {
+                runCatching { container.settingsRepository.update { it.copy(treadmillSpeedKmh = speed) } }
+            }
+        }
         val plan = SessionPlan(
             sessionId = UUID.randomUUID().toString(),
             mode = SessionMode.INTERVAL,
             title = template.name,
             steps = WorkoutFlattener.flatten(template.blocks),
             freeGoals = null,
+            treadmillSpeedKmh = speedKmh,
         )
         gate.requestOrStart {
             runCatching { WorkoutService.start(context, plan) }
@@ -148,6 +169,16 @@ fun TemplatesScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
+                    }
+                    item(key = "treadmill") {
+                        TreadmillOption(
+                            enabled = treadmill,
+                            onEnabledChange = { treadmill = it },
+                            speedText = speedText,
+                            onSpeedTextChange = { speedInput = it },
+                            description = "Sin GPS. Cada serie con ritmo objetivo propone su velocidad, y se " +
+                                "recuerda la que uses en cada bloque.",
+                        )
                     }
                     if (!gate.fineGranted) {
                         item(key = "location") {

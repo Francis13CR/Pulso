@@ -18,6 +18,8 @@ data class GpsFix(
     val longitude: Double,
     val elevationM: Double?,
     val accuracyM: Float,
+    val speedMps: Float? = null,
+    val speedAccuracyMps: Float? = null,
 )
 
 interface LocationSampler {
@@ -98,5 +100,7 @@ class FusedLocationSampler(context: Context) : LocationSampler {
         longitude = longitude,
         elevationM = if (hasAltitude()) altitude else null,
         accuracyM = accuracy,
+        speedMps = if (hasSpeed()) speed else null,
+        speedAccuracyMps = if (hasSpeedAccuracy()) speedAccuracyMetersPerSecond else null,
     )
 }

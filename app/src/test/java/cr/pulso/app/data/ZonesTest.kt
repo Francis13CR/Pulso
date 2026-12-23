@@ -86,6 +86,8 @@ class ZonesTest {
                 vibrationEnabled = true,
                 repeatIntervalMs = 45_000L,
                 kmSplitsEnabled = false,
+                autoPauseEnabled = true,
+                stepCountdownEnabled = true,
             ),
             settings.toAlertConfig(),
         )

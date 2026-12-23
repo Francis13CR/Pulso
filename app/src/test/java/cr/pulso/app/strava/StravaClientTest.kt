@@ -109,7 +109,7 @@ class StravaClientTest {
         val body = uploadRequest.body.readUtf8()
         assertTrue(body.contains("name=\"data_type\""))
         assertTrue(body.contains("tcx"))
-        assertTrue(body.contains("name=\"activity_type\""))
+        assertTrue(body.contains("name=\"sport_type\""))
         assertTrue(body.contains("Run"))
         assertTrue(body.contains("name=\"external_id\""))
         assertTrue(body.contains("pulso-session-1"))

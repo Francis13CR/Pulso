@@ -20,9 +20,13 @@ import cr.pulso.app.AppContainer
 import cr.pulso.app.PulsoApp
 import cr.pulso.app.R
 import cr.pulso.app.alerts.Speaker
+import cr.pulso.app.alerts.TonePlayer
 import cr.pulso.app.alerts.Vibration
 import cr.pulso.app.ble.BandConnectionState
 import cr.pulso.app.ble.BandEvent
+import cr.pulso.app.cadence.StepSampler
+import cr.pulso.app.core.model.BlockType
+import cr.pulso.app.core.model.CalorieEstimator
 import cr.pulso.app.core.model.AppSettings
 import cr.pulso.app.core.model.SessionPlan
 import cr.pulso.app.core.model.SessionSnapshot
@@ -36,6 +40,7 @@ import cr.pulso.app.data.hasBluetoothPermissions
 import cr.pulso.app.data.hasLocationPermission
 import cr.pulso.app.export.TcxWriter
 import cr.pulso.app.location.LocationSampler
+import cr.pulso.app.strava.AutoUpload
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -47,7 +52,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
@@ -67,6 +74,10 @@ data class ActiveRunState(
     val bandConnection: BandConnectionState = BandConnectionState.Disconnected,
     val restored: Boolean = false,
     val starting: Boolean = false,
+    /** False when the phone has no step detector or its permission was not granted. */
+    val cadenceAvailable: Boolean = false,
+    /** Seconds left before the workout starts; null once it is running. */
+    val countdownSec: Int? = null,
 )
 
 class WorkoutService : Service() {
@@ -87,6 +98,7 @@ class WorkoutService : Service() {
     private var starting: Boolean = false
     private var restoring: Boolean = false
     private var pendingAction: String? = null
+    private var pendingSpeedDeltaKmh: Double = 0.0
 
     private var bandConnection: BandConnectionState = BandConnectionState.Disconnected
     private var bandLost: Boolean = false
@@ -97,7 +109,14 @@ class WorkoutService : Service() {
 
     private var speaker: Speaker? = null
     private var vibration: Vibration? = null
+    private var tonePlayer: TonePlayer? = null
+    private var metronomeJob: Job? = null
+    private var metronomeSpm: Int? = null
+    /** The engine exists but the workout has not started: countdown and creation of its row. */
+    private var preparing: Boolean = false
+    private var countdownCancelled: Boolean = false
     private var locationSampler: LocationSampler? = null
+    private var stepSampler: StepSampler? = null
     private var wakeLock: PowerManager.WakeLock? = null
 
     private var tickerJob: Job? = null
@@ -106,6 +125,8 @@ class WorkoutService : Service() {
     private val bandJobs = mutableListOf<Job>()
 
     private var nextTrackIdx: Int = 0
+    /** Distance shown by the treadmill, typed when finishing; null keeps the estimate. */
+    private var treadmillFinalMeters: Double? = null
     private val pendingTrackPoints = mutableListOf<TrackPointEntity>()
     private val trackPointMutex = Mutex()
     private val trackPointFlushJobs = mutableListOf<Job>()
@@ -126,6 +147,10 @@ class WorkoutService : Service() {
             if (!finalizing.get()) {
                 runCatching { vibration?.vibrate(kind) }
             }
+        }
+
+        override fun onBeep(kind: BeepKind) {
+            if (!finalizing.get()) tonePlayer?.beep(kind)
         }
 
         override fun onTrackPoint(point: TrackPointRecord) {
@@ -151,7 +176,18 @@ class WorkoutService : Service() {
         return when (val action = intent?.action) {
             ACTION_START -> handleStart(intent)
             null, ACTION_RESTORE -> handleRestore()
-            ACTION_PAUSE, ACTION_RESUME, ACTION_SKIP, ACTION_CONFIRM_FINISH -> handleAction(action)
+            ACTION_CONFIRM_FINISH -> {
+                if (!finalizing.get()) {
+                    treadmillFinalMeters = intent.getDoubleExtra(EXTRA_FINAL_DISTANCE_METERS, 0.0)
+                        .takeIf { it > 0.0 }
+                }
+                handleAction(action)
+            }
+            ACTION_PAUSE, ACTION_RESUME, ACTION_SKIP, ACTION_CANCEL_START -> handleAction(action)
+            ACTION_TREADMILL_SPEED -> {
+                pendingSpeedDeltaKmh = intent.getDoubleExtra(EXTRA_SPEED_DELTA_KMH, 0.0)
+                handleAction(action)
+            }
             else -> {
                 Log.w(TAG, "Acción desconocida: $action")
                 if (engine == null) {
@@ -177,6 +213,8 @@ class WorkoutService : Service() {
             Log.w(TAG, "No se pudo detener el GPS al destruir el servicio", e)
         }
         locationSampler = null
+        stopStepSampler()
+        stepSampler = null
         try {
             speaker?.shutdown()
         } catch (e: Exception) {
@@ -184,6 +222,7 @@ class WorkoutService : Service() {
         }
         speaker = null
         vibration = null
+        releaseTones()
         if (!finalizationCompleted && engine != null) {
             try {
                 container.bandManager.disconnect()
@@ -327,16 +366,18 @@ class WorkoutService : Service() {
 
     private suspend fun startNewSession(plan: SessionPlan) {
         val settings = readSettings()
-        withContext(Dispatchers.IO) { container.sessionRepository.createSession(plan) }
-        // Back on the main thread: every engine call is serialized here.
+        // On the main thread: every engine call is serialized here.
         pendingTrackPoints.clear()
         nextTrackIdx = 0
+        treadmillFinalMeters = null
         sessionRestored = false
         savedBandAddress = settings.bandAddress
         activeSessionId = plan.sessionId
         speaker = container.createSpeaker()
         vibration = container.createVibration()
+        tonePlayer = container.createTonePlayer()
         locationSampler = container.createLocationSampler()
+        stepSampler = container.createStepSampler()
         val newEngine = SessionEngine(
             plan = plan,
             config = settings.toAlertConfig(),
@@ -344,7 +385,19 @@ class WorkoutService : Service() {
             speechBusy = { speaker?.isSpeaking == true },
         )
         engine = newEngine
+        preparing = true
+        countdownCancelled = false
         acquireWakeLock()
+        // Sensors start with the countdown, so GPS and band are more likely to be ready at zero.
+        startLocationSamplerIfPermitted()
+        startStepSampler()
+        startBandCollection()
+        if (!runStartCountdown(settings.startCountdownSec)) {
+            abortStart()
+            return
+        }
+        // Only now is there something to save: cancelling or dying before leaves no trace.
+        withContext(Dispatchers.IO) { container.sessionRepository.createSession(plan) }
         _runState.update { current ->
             current.copy(
                 snapshot = newEngine.snapshot,
@@ -354,13 +407,34 @@ class WorkoutService : Service() {
             )
         }
         startRuntimeLoops()
-        startLocationSamplerIfPermitted()
-        startBandCollection()
+        startMetronome()
         val now = System.currentTimeMillis()
+        preparing = false
         newEngine.start(now)
         updateActiveNotification(force = true)
         persistInitialCheckpoint(plan.sessionId, newEngine, now)
         runPendingAction()
+    }
+
+    /** False when the user cancelled it; nothing has been recorded at that point. */
+    private suspend fun runStartCountdown(seconds: Int): Boolean {
+        if (seconds <= 0) return true
+        try {
+            for (remaining in seconds downTo 1) {
+                _runState.update {
+                    it.copy(snapshot = engine?.snapshot, starting = false, countdownSec = remaining)
+                }
+                if (remaining <= SessionEngine.STEP_COUNTDOWN_SEC) tonePlayer?.beep(BeepKind.SHORT)
+                repeat(COUNTDOWN_POLLS) {
+                    delay(1_000L / COUNTDOWN_POLLS)
+                    if (countdownCancelled) return false
+                }
+            }
+            tonePlayer?.beep(BeepKind.LONG)
+            return true
+        } finally {
+            _runState.update { it.copy(countdownSec = null) }
+        }
     }
 
     private suspend fun startRestoredSession(record: ActiveSessionRecord, settings: AppSettings) {
@@ -379,7 +453,9 @@ class WorkoutService : Service() {
         activeSessionId = record.sessionId
         speaker = container.createSpeaker()
         vibration = container.createVibration()
+        tonePlayer = container.createTonePlayer()
         locationSampler = container.createLocationSampler()
+        stepSampler = container.createStepSampler()
         val restoredEngine = SessionEngine(
             plan = record.plan,
             config = settings.toAlertConfig(),
@@ -398,8 +474,10 @@ class WorkoutService : Service() {
             )
         }
         startRuntimeLoops()
-        if (restoredEngine.snapshot.status == SessionStatus.RUNNING) {
+        startMetronome()
+        if (restoredEngine.snapshot.status == SessionStatus.RUNNING || restoredEngine.snapshot.autoPaused) {
             startLocationSamplerIfPermitted()
+            startStepSampler()
         }
         startBandCollection()
         updateActiveNotification(force = true)
@@ -464,6 +542,10 @@ class WorkoutService : Service() {
             return START_NOT_STICKY
         }
         if (finalizing.get()) return START_STICKY
+        if (preparing) {
+            if (action == ACTION_CANCEL_START) countdownCancelled = true else pendingAction = action
+            return START_STICKY
+        }
 
         val now = System.currentTimeMillis()
         when (action) {
@@ -476,6 +558,7 @@ class WorkoutService : Service() {
                     } catch (e: Exception) {
                         Log.w(TAG, "No se pudo detener el GPS al pausar", e)
                     }
+                    stopStepSampler()
                     flushTrackPoints()
                     updateActiveNotification(force = true)
                 }
@@ -485,6 +568,7 @@ class WorkoutService : Service() {
                     activeEngine.resume(now)
                     persistCheckpointNow(activeEngine, now)
                     startLocationSamplerIfPermitted()
+                    startStepSampler()
                     updateActiveNotification(force = true)
                 }
             }
@@ -494,6 +578,7 @@ class WorkoutService : Service() {
                     updateActiveNotification(force = true)
                 }
             }
+            ACTION_TREADMILL_SPEED -> activeEngine.adjustTreadmillSpeed(now, pendingSpeedDeltaKmh)
             ACTION_CONFIRM_FINISH -> {
                 if (activeEngine.snapshot.status != SessionStatus.FINISHED) {
                     activeEngine.finish(now)
@@ -543,8 +628,36 @@ class WorkoutService : Service() {
         }
     }
 
+    /** The metronome follows its setting, so it can be changed in the middle of a workout. */
+    private fun startMetronome() {
+        metronomeJob?.cancel()
+        metronomeJob = container.settingsRepository.settings
+            .map { it.metronomeSpm }
+            .distinctUntilChanged()
+            .onEach { spm ->
+                metronomeSpm = spm
+                updateMetronome()
+            }
+            .launchIn(serviceScope)
+    }
+
+    private fun updateMetronome() {
+        val snapshot = engine?.snapshot
+        val playing = !finalizing.get() && !preparing &&
+            snapshot?.status == SessionStatus.RUNNING && snapshot.activeStep?.kind != BlockType.REST
+        tonePlayer?.setMetronome(if (playing) metronomeSpm else null)
+    }
+
+    private fun releaseTones() {
+        metronomeJob?.cancel()
+        metronomeJob = null
+        tonePlayer?.release()
+        tonePlayer = null
+    }
+
     private fun startLocationSamplerIfPermitted() {
         if (finalizing.get()) return
+        if (engine?.plan?.treadmillSpeedKmh != null) return
         if (!hasLocationPermission(this)) {
             Log.w(TAG, "Sin permiso de ubicación; no se inician actualizaciones GPS")
             return
@@ -558,8 +671,32 @@ class WorkoutService : Service() {
                     longitude = fix.longitude,
                     elevationM = fix.elevationM,
                     accuracyM = fix.accuracyM,
+                    speedMps = fix.speedMps,
+                    speedAccuracyMps = fix.speedAccuracyMps,
                 )
             }
+        }
+    }
+
+    /** Cadence is optional: without the sensor or its permission the workout runs as usual. */
+    private fun startStepSampler() {
+        if (finalizing.get()) return
+        val available = try {
+            stepSampler?.start { timeMs ->
+                if (!finalizing.get()) engine?.onStep(timeMs)
+            } == true
+        } catch (e: Exception) {
+            Log.w(TAG, "No se pudo iniciar el sensor de pasos", e)
+            false
+        }
+        _runState.update { it.copy(cadenceAvailable = available) }
+    }
+
+    private fun stopStepSampler() {
+        try {
+            stepSampler?.stop()
+        } catch (e: Exception) {
+            Log.w(TAG, "No se pudo detener el sensor de pasos", e)
         }
     }
 
@@ -639,6 +776,7 @@ class WorkoutService : Service() {
                 starting = false,
             )
         }
+        updateMetronome()
         if (snapshot.status != SessionStatus.FINISHED) {
             updateActiveNotification(force = lastNotifiedStatus != snapshot.status)
         }
@@ -661,6 +799,7 @@ class WorkoutService : Service() {
             activeTimeMs = point.activeTimeMs,
             heartRate = point.heartRate,
             stepIndex = point.stepIndex,
+            cadence = point.cadence,
         )
     }
 
@@ -837,6 +976,9 @@ class WorkoutService : Service() {
         } catch (e: Exception) {
             Log.w(TAG, "No se pudo detener el GPS al finalizar", e)
         }
+        stopStepSampler()
+        metronomeJob?.cancel()
+        tonePlayer?.setMetronome(null)
 
         val pending = pendingTrackPoints.toList()
         pendingTrackPoints.clear()
@@ -846,8 +988,9 @@ class WorkoutService : Service() {
 
         finalizationJob?.cancel()
         finalizationJob = serviceScope.launch {
-            val tcxPath = persistFinishedSession(summary.sessionId, summary, pending, flushJobs)
-            finalizeRuntime(summary, tcxPath)
+            val (savedSummary, tcxPath) =
+                persistFinishedSession(summary.sessionId, summary, pending, flushJobs)
+            finalizeRuntime(savedSummary, tcxPath)
         }
     }
 
@@ -885,10 +1028,10 @@ class WorkoutService : Service() {
 
     private suspend fun persistFinishedSession(
         sessionId: String,
-        summary: SessionSummary,
+        measured: SessionSummary,
         pending: List<TrackPointEntity>,
         flushJobs: List<Job>,
-    ): String = withContext(Dispatchers.IO) {
+    ): Pair<SessionSummary, String> = withContext(Dispatchers.IO) {
         val repository = container.sessionRepository
 
         try {
@@ -910,7 +1053,7 @@ class WorkoutService : Service() {
             }
         }
 
-        val points = try {
+        val storedPoints = try {
             repository.getTrackPoints(sessionId).map { it.toRecord() }
         } catch (e: CancellationException) {
             throw e
@@ -919,7 +1062,19 @@ class WorkoutService : Service() {
             emptyList()
         }
 
-        val tcxPath = writeTcxFile(sessionId, summary, points) ?: ""
+        val calibrated = treadmillFinalMeters
+            ?.takeIf { measured.treadmill }
+            ?.let { TreadmillCalibration.apply(measured, storedPoints, it) }
+        val summary = calibrated?.summary ?: measured
+        val points = calibrated?.points ?: storedPoints
+
+        val settings = readSettings()
+        val tcxPath = writeTcxFile(
+            sessionId = sessionId,
+            summary = summary,
+            points = points,
+            caloriesKcal = CalorieEstimator.estimate(summary, settings),
+        ) ?: ""
 
         try {
             val finished = repository.finishSession(
@@ -928,7 +1083,11 @@ class WorkoutService : Service() {
                 steps = summary.steps,
                 tcxPath = tcxPath,
                 endedAtMs = summary.endedAtMs,
+                trackDistanceFactor = calibrated?.factor ?: 1.0,
             )
+            if (finished && AutoUpload.shouldUpload(settings, summary)) {
+                AutoUpload.schedule(applicationContext, sessionId)
+            }
             if (!finished) {
                 Log.w(TAG, "La sesión $sessionId ya estaba finalizada o no existe")
             }
@@ -937,16 +1096,17 @@ class WorkoutService : Service() {
         } catch (e: Exception) {
             Log.e(TAG, "No se pudo guardar la sesión finalizada $sessionId", e)
         }
-        tcxPath
+        summary to tcxPath
     }
 
     private fun writeTcxFile(
         sessionId: String,
         summary: SessionSummary,
         points: List<TrackPointRecord>,
+        caloriesKcal: Int?,
     ): String? {
         return try {
-            val xml = TcxWriter.write(summary, points)
+            val xml = TcxWriter.write(summary, points, caloriesKcal)
             val dir = File(filesDir, EXPORTS_DIR)
             if (!dir.exists() && !dir.mkdirs()) {
                 Log.e(TAG, "No se pudo crear el directorio de exportaciones: ${dir.absolutePath}")
@@ -1013,6 +1173,7 @@ class WorkoutService : Service() {
             Log.w(TAG, "No se pudo apagar el TTS al finalizar", e)
         }
         speaker = null
+        releaseTones()
     }
 
     private fun abortStart() {
@@ -1028,6 +1189,10 @@ class WorkoutService : Service() {
             // Best effort.
         }
         locationSampler = null
+        stopStepSampler()
+        stepSampler = null
+        releaseTones()
+        preparing = false
         if (engine != null) {
             try {
                 container.bandManager.disconnect()
@@ -1102,6 +1267,7 @@ class WorkoutService : Service() {
         activeTimeMs = activeTimeMs,
         heartRate = heartRate,
         stepIndex = stepIndex,
+        cadence = cadence,
     )
 
     companion object {
@@ -1111,6 +1277,10 @@ class WorkoutService : Service() {
         const val ACTION_SKIP = "cr.pulso.app.action.SKIP"
         const val ACTION_CONFIRM_FINISH = "cr.pulso.app.action.CONFIRM_FINISH"
         const val ACTION_RESTORE = "cr.pulso.app.action.RESTORE"
+        const val ACTION_CANCEL_START = "cr.pulso.app.action.CANCEL_START"
+        const val ACTION_TREADMILL_SPEED = "cr.pulso.app.action.TREADMILL_SPEED"
+        const val EXTRA_SPEED_DELTA_KMH = "speed_delta_kmh"
+        const val EXTRA_FINAL_DISTANCE_METERS = "final_distance_meters"
         const val EXTRA_PLAN_JSON = "plan_json"
         const val EXTRA_SESSION_ID = "session_id"
         const val EXTRA_OPEN_FINISH_CONFIRM = "open_finish_confirm"
@@ -1121,6 +1291,7 @@ class WorkoutService : Service() {
         private const val TAG = "WorkoutService"
         private const val WAKE_LOCK_TAG = "pulso:workout"
         private const val EXPORTS_DIR = "exports"
+        private const val COUNTDOWN_POLLS = 10
         private const val TICK_INTERVAL_MS = 250L
         private const val CHECKPOINT_INTERVAL_MS = 2_000L
         private const val TRACK_FLUSH_INTERVAL_MS = 3_000L
@@ -1144,6 +1315,21 @@ class WorkoutService : Service() {
 
         fun sendAction(context: Context, action: String) {
             context.startService(Intent(context, WorkoutService::class.java).setAction(action))
+        }
+
+        /** [finalDistanceMeters] replaces the estimate of a treadmill workout. */
+        fun confirmFinish(context: Context, finalDistanceMeters: Double?) {
+            val intent = Intent(context, WorkoutService::class.java).setAction(ACTION_CONFIRM_FINISH)
+            finalDistanceMeters?.let { intent.putExtra(EXTRA_FINAL_DISTANCE_METERS, it) }
+            context.startService(intent)
+        }
+
+        fun adjustTreadmillSpeed(context: Context, deltaKmh: Double) {
+            context.startService(
+                Intent(context, WorkoutService::class.java)
+                    .setAction(ACTION_TREADMILL_SPEED)
+                    .putExtra(EXTRA_SPEED_DELTA_KMH, deltaKmh),
+            )
         }
     }
 }

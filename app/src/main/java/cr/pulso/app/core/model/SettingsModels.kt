@@ -16,6 +16,12 @@ data class AlertConfig(
     val vibrationEnabled: Boolean = true,
     val repeatIntervalMs: Long = 60_000,
     val kmSplitsEnabled: Boolean = true,
+    /** Warn when running below this many steps per minute; null turns the alert off. */
+    val minCadenceSpm: Int? = null,
+    /** Pause by itself after standing still outdoors, and resume when moving again. */
+    val autoPauseEnabled: Boolean = false,
+    /** Beep during the last seconds of every interval step. */
+    val stepCountdownEnabled: Boolean = false,
 )
 
 const val DEFAULT_OPENCODE_GO_MODEL = "deepseek-v4.1-flash"
@@ -30,6 +36,18 @@ data class AppSettings(
     val vibrationEnabled: Boolean = true,
     val repeatIntervalMs: Long = 60_000,
     val kmSplitsEnabled: Boolean = true,
+    val minCadenceSpm: Int? = null,
+    /** Last belt speed used to start a treadmill workout. */
+    val treadmillSpeedKmh: Double = Treadmill.DEFAULT_SPEED_KMH,
+    val autoPauseEnabled: Boolean = true,
+    val stepCountdownEnabled: Boolean = true,
+    /** Seconds counted down before a workout starts; 0 starts at once. */
+    val startCountdownSec: Int = 5,
+    /** Metronome clicks per minute, one per step; null keeps it off. */
+    val metronomeSpm: Int? = null,
+    /** Upload to Strava when a workout ends; only has effect once Strava is connected. */
+    val autoUploadStrava: Boolean = true,
+    val lastBackupAtMs: Long? = null,
     val bandAddress: String? = null,
     val bandName: String? = null,
     val stravaClientId: String? = null,
@@ -98,4 +116,7 @@ fun AppSettings.toAlertConfig(): AlertConfig = AlertConfig(
     vibrationEnabled = vibrationEnabled,
     repeatIntervalMs = repeatIntervalMs,
     kmSplitsEnabled = kmSplitsEnabled,
+    minCadenceSpm = minCadenceSpm,
+    autoPauseEnabled = autoPauseEnabled,
+    stepCountdownEnabled = stepCountdownEnabled,
 )

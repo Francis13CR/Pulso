@@ -1,5 +1,7 @@
 package cr.pulso.app.export
 
+import cr.pulso.app.core.model.AppSettings
+import cr.pulso.app.core.model.CalorieEstimator
 import cr.pulso.app.core.model.SessionSummary
 import cr.pulso.app.core.model.TrackPointRecord
 import cr.pulso.app.data.SessionDetail
@@ -29,6 +31,7 @@ object TcxExport {
         sessionRepository: SessionRepository,
         detail: SessionDetail,
         filesDir: File,
+        settings: AppSettings,
     ): Result<File> {
         val sessionId = detail.session.id
         val existing = detail.session.tcxPath
@@ -42,7 +45,13 @@ object TcxExport {
                     sessionRepository.getTrackPoints(sessionId).map { it.toRecord() }
                 }
                 val file = withContext(Dispatchers.IO) {
-                    write(summary, points, filesDir, sessionId)
+                    write(
+                        summary = summary,
+                        points = points,
+                        filesDir = filesDir,
+                        sessionId = sessionId,
+                        caloriesKcal = CalorieEstimator.estimate(summary, settings),
+                    )
                 }
                 Result.success(file)
             } catch (e: CancellationException) {
@@ -67,8 +76,9 @@ object TcxExport {
         points: List<TrackPointRecord>,
         filesDir: File,
         sessionId: String,
+        caloriesKcal: Int? = null,
     ): File {
-        val xml = TcxWriter.write(summary, points)
+        val xml = TcxWriter.write(summary, points, caloriesKcal)
         val dir = exportsDir(filesDir)
         if (!dir.exists() && !dir.mkdirs()) {
             throw IllegalStateException("No se pudo crear la carpeta de exportaciones")
@@ -111,7 +121,7 @@ object TcxExport {
         return deleted
     }
 
-    private fun TrackPointEntity.toRecord(): TrackPointRecord = TrackPointRecord(
+    internal fun TrackPointEntity.toRecord(): TrackPointRecord = TrackPointRecord(
         timeMs = timeMs,
         latitude = latitude,
         longitude = longitude,
@@ -121,5 +131,6 @@ object TcxExport {
         activeTimeMs = activeTimeMs,
         heartRate = heartRate,
         stepIndex = stepIndex,
+        cadence = cadence,
     )
 }

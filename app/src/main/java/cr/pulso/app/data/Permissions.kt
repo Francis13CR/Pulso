@@ -29,6 +29,21 @@ fun hasNotificationPermission(context: Context): Boolean =
         true
     }
 
+/** Needed by the step detector since Android 10; older versions grant it at install time. */
+fun hasActivityRecognitionPermission(context: Context): Boolean =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        isGranted(context, Manifest.permission.ACTIVITY_RECOGNITION)
+    } else {
+        true
+    }
+
+fun activityRecognitionPermissions(): Array<String> =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        arrayOf(Manifest.permission.ACTIVITY_RECOGNITION)
+    } else {
+        emptyArray()
+    }
+
 fun locationPermissions(): Array<String> = arrayOf(
     Manifest.permission.ACCESS_FINE_LOCATION,
     Manifest.permission.ACCESS_COARSE_LOCATION,

@@ -1,6 +1,8 @@
 package cr.pulso.app.ui.free
 
-import androidx.compose.foundation.horizontalScroll
+import kotlinx.coroutines.launch
+import cr.pulso.app.ui.common.TreadmillOption
+import cr.pulso.app.core.model.Treadmill
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -12,7 +14,6 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -36,6 +37,7 @@ import cr.pulso.app.core.model.GoalTarget
 import cr.pulso.app.core.model.SessionMode
 import cr.pulso.app.core.model.SessionPlan
 import cr.pulso.app.session.WorkoutService
+import cr.pulso.app.ui.common.HrZoneChips
 import cr.pulso.app.ui.common.LocationPermissionNotice
 import cr.pulso.app.ui.common.OutlinedSectionCard
 import cr.pulso.app.ui.common.PrimaryButton
@@ -75,6 +77,11 @@ fun FreeRunSetupScreen(
     var hrEnabled by rememberSaveable { mutableStateOf(false) }
     var hrLowText by rememberSaveable { mutableStateOf("") }
     var hrHighText by rememberSaveable { mutableStateOf("") }
+    var treadmill by rememberSaveable { mutableStateOf(false) }
+    var speedInput by rememberSaveable { mutableStateOf<String?>(null) }
+    val speedText = speedInput ?: Treadmill.format(settings.treadmillSpeedKmh)
+    val speedKmh = if (treadmill) Treadmill.parse(speedText) else null
+    val speedError = if (treadmill && speedKmh == null) "Velocidad de la cinta inválida." else null
     var startError by remember { mutableStateOf<String?>(null) }
 
     fun clearDistance() {
@@ -155,7 +162,7 @@ fun FreeRunSetupScreen(
     }
     val hrError = hrLowError ?: hrHighError ?: hrRangeError
 
-    val allErrors = listOfNotNull(distanceError, paceError, hrError)
+    val allErrors = listOfNotNull(distanceError, paceError, hrError, speedError)
     val canStart = allErrors.isEmpty()
 
     val activeGoals = buildList {
@@ -206,6 +213,14 @@ fun FreeRunSetupScreen(
                 text = "Activa solo los que quieras. Si no eliges ninguno, la corrida libre solo registra.",
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            TreadmillOption(
+                enabled = treadmill,
+                onEnabledChange = { treadmill = it },
+                speedText = speedText,
+                onSpeedTextChange = { speedInput = it },
+                description = "Sin GPS: la distancia sale de la velocidad de la cinta y la corriges al finalizar.",
             )
 
             if (activeGoals.isNotEmpty()) {
@@ -383,31 +398,16 @@ fun FreeRunSetupScreen(
                         },
                     )
                 }
-                Text(
-                    text = "Usar zona",
-                    style = MaterialTheme.typography.titleMedium,
+                HrZoneChips(
+                    zones = zones,
+                    selectedLow = hrLowValue,
+                    selectedHigh = hrHighValue,
+                    onSelect = { zone ->
+                        hrLowText = zone.low.toString()
+                        hrHighText = zone.high.toString()
+                        hrEnabled = true
+                    },
                 )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    zones.forEach { zone ->
-                        val selected = hrEnabled &&
-                            parseIntInput(hrLowText) == zone.low &&
-                            parseIntInput(hrHighText) == zone.high
-                        FilterChip(
-                            selected = selected,
-                            onClick = {
-                                hrLowText = zone.low.toString()
-                                hrHighText = zone.high.toString()
-                                hrEnabled = true
-                            },
-                            label = { Text("Z${zone.index} · ${zone.low}–${zone.high}") },
-                        )
-                    }
-                }
                 if (hrEnabled) {
                     TextButton(onClick = { clearHr() }) {
                         Text("Quitar objetivo", style = MaterialTheme.typography.labelLarge)
@@ -453,7 +453,15 @@ fun FreeRunSetupScreen(
                         distanceMeters = if (distanceEnabled) distanceMeters else null,
                         pace = paceTarget,
                         hr = hrTarget,
+                        treadmillSpeedKmh = speedKmh,
                     )
+                    speedKmh?.let { speed ->
+                        container.appScope.launch {
+                            runCatching {
+                                container.settingsRepository.update { it.copy(treadmillSpeedKmh = speed) }
+                            }
+                        }
+                    }
                     gate.requestOrStart {
                         runCatching { WorkoutService.start(context, plan) }
                             .onSuccess { onStarted() }
@@ -475,12 +483,13 @@ internal fun buildFreeRunPlan(
     distanceMeters: Int?,
     pace: GoalTarget.Pace?,
     hr: GoalTarget.HeartRate?,
+    treadmillSpeedKmh: Double? = null,
 ): SessionPlan {
     val hasGoals = distanceMeters != null || pace != null || hr != null
     return SessionPlan(
         sessionId = UUID.randomUUID().toString(),
         mode = SessionMode.FREE,
-        title = "Corrida libre",
+        title = if (treadmillSpeedKmh != null) "Corrida en cinta" else "Corrida libre",
         steps = emptyList(),
         freeGoals = if (hasGoals) {
             FreeRunGoals(
@@ -491,5 +500,6 @@ internal fun buildFreeRunPlan(
         } else {
             null
         },
+        treadmillSpeedKmh = treadmillSpeedKmh,
     )
 }

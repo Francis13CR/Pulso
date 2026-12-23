@@ -1,5 +1,7 @@
 package cr.pulso.app.session
 
+import cr.pulso.app.cadence.CadenceTotals
+import cr.pulso.app.cadence.CadenceTracker
 import cr.pulso.app.core.model.ActiveStep
 import cr.pulso.app.core.model.AlertConfig
 import cr.pulso.app.core.model.BlockType
@@ -18,6 +20,8 @@ import cr.pulso.app.core.model.SessionSummary
 import cr.pulso.app.core.model.StepResult
 import cr.pulso.app.core.model.StepSpec
 import cr.pulso.app.core.model.TrackPointRecord
+import cr.pulso.app.core.model.Treadmill
+import cr.pulso.app.location.StillnessDetector
 import cr.pulso.app.location.TrackProcessor
 import cr.pulso.app.voice.VoiceTexts
 import cr.pulso.app.workout.StepLabels
@@ -31,8 +35,14 @@ class SessionEngine(
 ) {
     private val steps = plan.steps
     private val trackProcessor = TrackProcessor()
+    private val cadenceTracker = CadenceTracker()
+
+    private val stillness = StillnessDetector()
 
     private var status: SessionStatus = SessionStatus.RUNNING
+    private var autoPaused: Boolean = false
+    /** Last second already beeped in the current step. */
+    private var lastCountdownSec: Int = Int.MAX_VALUE
     private var started: Boolean = false
     private var summaryDelivered: Boolean = false
     private var startedAtMs: Long = 0L
@@ -70,6 +80,13 @@ class SessionEngine(
     private var sessionHrSum: Long = 0L
     private var sessionHrCount: Int = 0
     private var sessionHrMax: Int? = null
+    private var sessionCadence = CadenceTotals()
+    private var stepCadence = CadenceTotals()
+    private var splitCadence = CadenceTotals()
+    /** Current belt speed; null outdoors, where distance and pace come from GPS. */
+    private var treadmillSpeedKmh: Double? = plan.treadmillSpeedKmh?.let(Treadmill::normalize)
+    private val treadmillBlockSpeeds = mutableMapOf<String, Double>()
+    private var lastTreadmillPointMs: Long? = null
     private var skippedAny: Boolean = false
     private var finishedByCompletion: Boolean = false
 
@@ -78,8 +95,10 @@ class SessionEngine(
     private var lastHrTimeMs: Long? = null
     private var hrAlert: RangeAlertTracker? = null
     private var paceAlert: RangeAlertTracker? = null
+    private var cadenceAlert: RangeAlertTracker? = null
     private var hrLastAlertAtMs: Long? = null
     private var paceLastAlertAtMs: Long? = null
+    private var cadenceLastAlertAtMs: Long? = null
     private var lastHighCueAtMs: Long? = null
 
     private val pendingCues = mutableListOf<PendingCue>()
@@ -100,6 +119,13 @@ class SessionEngine(
     val snapshot: SessionSnapshot
         get() = currentSnapshot
 
+    /**
+     * True once every planned step is done (or skipped). The session then keeps recording as a
+     * free run, with no active step (stepIndex is one past the last one), until it is finished.
+     */
+    private val planCompleted: Boolean
+        get() = plan.mode == SessionMode.INTERVAL && steps.isNotEmpty() && stepIndex >= steps.size
+
     private fun restoreFrom(cp: EngineCheckpoint) {
         started = true
         status = cp.status
@@ -109,6 +135,7 @@ class SessionEngine(
         activeTimeMs = cp.activeTimeMs
         pausedMs = cp.pausedMs
         pausedAtMs = cp.pausedAtMs
+        autoPaused = cp.autoPaused && cp.status == SessionStatus.PAUSED
         lastEvalWallMs = cp.lastWallMs
         logicalNowMs = cp.lastWallMs
         restoredPendingBase = cp.status == SessionStatus.RUNNING
@@ -137,8 +164,14 @@ class SessionEngine(
         sessionHrMax = cp.sessionHrMax
         skippedAny = cp.skippedAny
         finishedByCompletion = cp.finishedByCompletion
-        hrAlert = null
-        paceAlert = null
+        sessionCadence = cp.sessionCadence
+        stepCadence = cp.stepCadence
+        splitCadence = cp.splitCadence
+        if (plan.treadmillSpeedKmh != null) {
+            treadmillSpeedKmh = cp.treadmillSpeedKmh ?: treadmillSpeedKmh
+            treadmillBlockSpeeds.putAll(cp.treadmillBlockSpeeds)
+        }
+        resetAlertTrackers()
     }
 
     // ---------- Public API ----------
@@ -151,9 +184,11 @@ class SessionEngine(
         lastEvalWallMs = nowMs
         logicalNowMs = nowMs
         restoredPendingBase = false
+        stillness.restart(nowMs)
         if (plan.mode == SessionMode.INTERVAL && steps.isNotEmpty()) {
             stepIndex = 0
             queueStepStartCue(steps[0])
+            treadmillSpeedKmh = treadmillSpeedFor(steps[0])
         }
         flushCues(nowMs)
         publishState()
@@ -179,16 +214,34 @@ class SessionEngine(
         completeEvaluation(nowMs)
     }
 
+    /** Records one step; it is evaluated with the next tick, sensor or location update. */
+    fun onStep(timeMs: Long) {
+        if (!started || (status != SessionStatus.RUNNING && !autoPaused)) return
+        stillness.onStep(timeMs)
+        if (autoPaused) resumeIfMoving(timeMs) else cadenceTracker.addStep(timeMs)
+    }
+
     fun onLocation(
         nowMs: Long,
         latitude: Double,
         longitude: Double,
         elevationM: Double?,
         accuracyM: Float,
+        speedMps: Float? = null,
+        speedAccuracyMps: Float? = null,
     ) {
-        if (!started || status != SessionStatus.RUNNING) return
+        if (!started || (status != SessionStatus.RUNNING && !autoPaused)) return
+        stillness.onFix(nowMs, latitude, longitude, accuracyM, speedMps, speedAccuracyMps)
+        if (autoPaused && !resumeIfMoving(nowMs)) return
         beginRunningEvaluation(nowMs)
-        val outcome = trackProcessor.addFix(nowMs, latitude, longitude, accuracyM)
+        val outcome = trackProcessor.addFix(
+            nowMs,
+            latitude,
+            longitude,
+            accuracyM,
+            speedMps,
+            speedAccuracyMps,
+        )
         if (outcome.accepted) {
             gpsHasFix = true
             distanceMeters += outcome.distanceDeltaMeters
@@ -203,6 +256,7 @@ class SessionEngine(
                     activeTimeMs = activeTimeMs,
                     heartRate = freshHrAt(nowMs),
                     stepIndex = currentStepIndexOrNull(),
+                    cadence = cadenceTracker.cadenceAt(nowMs),
                 ),
             )
             recordSplits(nowMs)
@@ -216,20 +270,35 @@ class SessionEngine(
     fun onTick(nowMs: Long) {
         if (!started || status != SessionStatus.RUNNING) return
         beginRunningEvaluation(nowMs)
+        recordTreadmillProgress(nowMs)
         evaluateAlerts(nowMs)
         evaluateStepBoundary(nowMs)
+        evaluateStepCountdown(nowMs)
+        evaluateAutoPause(nowMs)
         completeEvaluation(nowMs)
+    }
+
+    /** Changes the belt speed from now on; ignored outdoors. */
+    fun adjustTreadmillSpeed(nowMs: Long, deltaKmh: Double) {
+        if (!started || status == SessionStatus.FINISHED || treadmillSpeedKmh == null) return
+        if (status == SessionStatus.RUNNING) beginRunningEvaluation(nowMs)
+        val speed = Treadmill.normalize((treadmillSpeedKmh ?: return) + deltaKmh)
+        treadmillSpeedKmh = speed
+        steps.getOrNull(stepIndex)?.let { treadmillBlockSpeeds[treadmillKey(it)] = speed }
+        publishState()
     }
 
     fun pause(nowMs: Long) {
         if (!started || status != SessionStatus.RUNNING) return
         beginRunningEvaluation(nowMs)
         status = SessionStatus.PAUSED
+        autoPaused = false
         pausedAtMs = nowMs
         resetAlertTrackers()
         lastHrBpm = null
         lastHrTimeMs = null
         trackProcessor.resetAnchor()
+        cadenceTracker.reset()
         publishState()
     }
 
@@ -238,12 +307,15 @@ class SessionEngine(
         val pausedAt = pausedAtMs
         if (pausedAt != null) pausedMs += maxOf(0L, nowMs - pausedAt)
         pausedAtMs = null
+        autoPaused = false
+        stillness.restart(nowMs)
         status = SessionStatus.RUNNING
         lastEvalWallMs = nowMs
         logicalNowMs = nowMs
         restoredPendingBase = false
         resetAlertTrackers()
         trackProcessor.resetAnchor()
+        cadenceTracker.reset()
         publishState()
     }
 
@@ -255,8 +327,7 @@ class SessionEngine(
         completedSteps += result
         skippedAny = true
         if (stepIndex == steps.lastIndex) {
-            queueSessionCompleteCue()
-            finishByAuto(nowMs, byCompletion = false)
+            continueAsFreeRun(byCompletion = false)
         } else {
             val nextStep = steps[stepIndex + 1]
             queueStepStartCue(nextStep)
@@ -269,6 +340,7 @@ class SessionEngine(
         if (!started || status == SessionStatus.FINISHED) return
         if (status == SessionStatus.RUNNING) {
             beginRunningEvaluation(nowMs)
+            recordTreadmillProgress(nowMs)
         } else {
             logicalNowMs = nowMs
             val pausedAt = pausedAtMs
@@ -279,8 +351,9 @@ class SessionEngine(
             completedSteps += buildStepResult(skipped = false, nowMs = nowMs)
         }
         status = SessionStatus.FINISHED
+        autoPaused = false
         endedAtMs = nowMs
-        finishedByCompletion = false
+        if (!planCompleted) finishedByCompletion = false
         completeEvaluation(nowMs)
     }
 
@@ -344,8 +417,14 @@ class SessionEngine(
 
     private fun creditActive(deltaMs: Long, nowMs: Long) {
         activeTimeMs += deltaMs
+        treadmillSpeedKmh?.let { distanceMeters += it / 3_600.0 * deltaMs }
         val hr = freshHrAt(nowMs)
-        val pace = trackProcessor.smoothedPace(nowMs)
+        val pace = currentPace(nowMs)
+        cadenceTracker.cadenceAt(nowMs)?.let { spm ->
+            sessionCadence = sessionCadence.plus(spm, deltaMs)
+            stepCadence = stepCadence.plus(spm, deltaMs)
+            splitCadence = splitCadence.plus(spm, deltaMs)
+        }
         if (plan.mode == SessionMode.INTERVAL) {
             stepActiveMs += deltaMs
             when (val target = steps.getOrNull(stepIndex)?.target) {
@@ -406,6 +485,82 @@ class SessionEngine(
         }
     }
 
+    private fun currentPace(nowMs: Long): Int? =
+        treadmillSpeedKmh?.let(Treadmill::paceSecPerKm) ?: trackProcessor.smoothedPace(nowMs)
+
+    /** What GPS fixes trigger outdoors: one track point per second, splits and distance goal. */
+    private fun recordTreadmillProgress(nowMs: Long) {
+        if (treadmillSpeedKmh == null) return
+        val last = lastTreadmillPointMs
+        if (last == null || nowMs - last >= TREADMILL_POINT_INTERVAL_MS || nowMs < last) {
+            lastTreadmillPointMs = nowMs
+            listener.onTrackPoint(
+                TrackPointRecord(
+                    timeMs = nowMs,
+                    latitude = null,
+                    longitude = null,
+                    elevationM = null,
+                    accuracyM = 0f,
+                    distanceMeters = distanceMeters,
+                    activeTimeMs = activeTimeMs,
+                    heartRate = freshHrAt(nowMs),
+                    stepIndex = currentStepIndexOrNull(),
+                    cadence = cadenceTracker.cadenceAt(nowMs),
+                ),
+            )
+        }
+        recordSplits(nowMs)
+        evaluateDistanceGoal(nowMs)
+    }
+
+    /** The speed last set in the same block, else the one its pace target implies, else unchanged. */
+    private fun treadmillSpeedFor(step: StepSpec): Double? {
+        val current = treadmillSpeedKmh ?: return null
+        return treadmillBlockSpeeds[treadmillKey(step)]
+            ?: (step.target as? GoalTarget.Pace)?.let(Treadmill::speedForPace)
+            ?: current
+    }
+
+    private fun treadmillKey(step: StepSpec): String = "${step.blockIndex}:${step.kind}"
+
+    /** Standing still is expected in a rest, and a treadmill has no GPS to tell. */
+    private fun evaluateAutoPause(nowMs: Long) {
+        if (!config.autoPauseEnabled || treadmillSpeedKmh != null) return
+        if (status != SessionStatus.RUNNING) return
+        if (steps.getOrNull(stepIndex)?.kind == BlockType.REST) return
+        if (stillness.stillForMs(nowMs) < AUTO_PAUSE_MS) return
+        pause(nowMs)
+        autoPaused = true
+        queueCue(VoiceCue(VoiceTexts.autoPaused(), CuePriority.HIGH, CueKind.AUTO_PAUSE), VibrateKind.SENSOR)
+    }
+
+    private fun resumeIfMoving(nowMs: Long): Boolean {
+        val pausedAt = pausedAtMs ?: return false
+        if (!stillness.movedAfter(pausedAt)) return false
+        resume(maxOf(nowMs, pausedAt))
+        queueCue(VoiceCue(VoiceTexts.autoResumed(), CuePriority.HIGH, CueKind.AUTO_PAUSE), VibrateKind.SENSOR)
+        completeEvaluation(nowMs)
+        return true
+    }
+
+    /** Beeps at 3, 2 and 1 s from the end; for distance steps the time left comes from the pace. */
+    private fun evaluateStepCountdown(nowMs: Long) {
+        if (!config.stepCountdownEnabled || status != SessionStatus.RUNNING) return
+        val step = steps.getOrNull(stepIndex) ?: return
+        val remainingMs = when (step.measure) {
+            Measure.TIME -> step.value * 1_000.0 - stepActiveMs
+            Measure.DISTANCE -> {
+                val pace = currentPace(nowMs) ?: return
+                // Seconds per kilometre are also milliseconds per metre.
+                (step.value - (distanceMeters - stepStartDistanceMeters)) * pace
+            }
+        }
+        val seconds = Math.ceil(remainingMs / 1_000.0).toInt()
+        if (seconds !in 1..STEP_COUNTDOWN_SEC || seconds >= lastCountdownSec) return
+        lastCountdownSec = seconds
+        listener.onBeep(BeepKind.SHORT)
+    }
+
     private fun freshHrAt(nowMs: Long): Int? {
         val bpm = lastHrBpm ?: return null
         val time = lastHrTimeMs ?: return null
@@ -425,6 +580,35 @@ class SessionEngine(
         }
         if (hrTarget != null) evaluateHrAlert(hrTarget, nowMs) else hrAlert = null
         if (paceTarget != null) evaluatePaceAlert(paceTarget, nowMs) else paceAlert = null
+        evaluateCadenceAlert(nowMs)
+    }
+
+    /** Warm-up, rests and cool-down are meant to be easy, so only work and free running count. */
+    private fun evaluateCadenceAlert(nowMs: Long) {
+        val minimum = config.minCadenceSpm
+        val step = steps.getOrNull(stepIndex)
+        if (minimum == null || (step != null && step.kind != BlockType.WORK)) {
+            cadenceAlert = null
+            return
+        }
+        val tracker = cadenceAlert ?: RangeAlertTracker(
+            lowBound = minimum,
+            highBound = Int.MAX_VALUE,
+            hysteresis = CADENCE_HYSTERESIS,
+            confirmMs = CADENCE_CONFIRM_MS,
+            repeatMs = config.repeatIntervalMs,
+        ).also { cadenceAlert = it }
+        // Below this the user is walking on purpose, not running with a low cadence.
+        val cadence = cadenceTracker.cadenceAt(nowMs)?.takeIf { it >= MIN_RUNNING_CADENCE }
+        val event = tracker.evaluate(cadence, nowMs, cadenceLastAlertAtMs) ?: return
+        cadenceLastAlertAtMs = nowMs
+        val text = if (event.repeat) {
+            VoiceTexts.cadenceRepeatLow(event.value)
+        } else {
+            VoiceTexts.cadenceLow(event.value, minimum)
+        }
+        val kind = if (event.repeat) CueKind.RANGE_REPEAT else CueKind.RANGE
+        queueCue(VoiceCue(text, CuePriority.NORMAL, kind), VibrateKind.LOW)
     }
 
     private fun evaluateHrAlert(target: GoalTarget.HeartRate, nowMs: Long) {
@@ -465,7 +649,7 @@ class SessionEngine(
             )
             paceAlert = tracker
         }
-        val pace = trackProcessor.smoothedPace(nowMs)
+        val pace = currentPace(nowMs)
         val event = tracker.evaluate(pace, nowMs, paceLastAlertAtMs) ?: return
         paceLastAlertAtMs = nowMs
         val value = event.value
@@ -484,10 +668,13 @@ class SessionEngine(
     }
 
     private fun recordSplits(nowMs: Long) {
-        val kmNow = (distanceMeters / 1000.0).toInt()
+        // Summing many small belt advances can leave 1999.9999 m where 2 km were covered.
+        val kmNow = ((distanceMeters + SPLIT_EPSILON_METERS) / 1000.0).toInt()
         val lastKm = splits.lastOrNull()?.kilometer ?: 0
         if (kmNow <= lastKm) return
         val hr = freshHrAt(nowMs)
+        val cadence = splitCadence.averageSpm
+        splitCadence = CadenceTotals()
         var cumulativeSplitTime = splits.sumOf { it.splitTimeMs }
         var lastRecorded: KilometerSplit? = null
         for (km in (lastKm + 1)..kmNow) {
@@ -499,6 +686,7 @@ class SessionEngine(
                 splitTimeMs = splitTime,
                 splitPaceSecPerKm = pace,
                 hrAtSplit = hr,
+                avgCadence = cadence,
             )
             splits += split
             lastRecorded = split
@@ -510,6 +698,7 @@ class SessionEngine(
                 last.splitTimeMs,
                 last.splitPaceSecPerKm,
                 last.hrAtSplit,
+                last.avgCadence,
             )
             queueCue(VoiceCue(text, CuePriority.NORMAL, CueKind.SPLIT), vibrate = null)
         }
@@ -539,6 +728,7 @@ class SessionEngine(
             Measure.DISTANCE -> stepDistance >= step.value.toDouble()
         }
         if (!reached) return
+        if (config.stepCountdownEnabled) listener.onBeep(BeepKind.LONG)
 
         val result = buildStepResult(skipped = false, nowMs = nowMs)
         completedSteps += result
@@ -546,8 +736,7 @@ class SessionEngine(
             if (step.kind == BlockType.WORK) {
                 queueStepResultCue(step, result, nextStep = null)
             }
-            queueSessionCompleteCue()
-            finishByAuto(nowMs, byCompletion = true)
+            continueAsFreeRun(byCompletion = true)
             return
         }
 
@@ -560,11 +749,10 @@ class SessionEngine(
         resetForNextStep(stepIndex + 1)
     }
 
-    private fun finishByAuto(nowMs: Long, byCompletion: Boolean) {
-        status = SessionStatus.FINISHED
-        endedAtMs = nowMs
-        pausedAtMs = null
+    private fun continueAsFreeRun(byCompletion: Boolean) {
+        queueSessionCompleteCue()
         finishedByCompletion = byCompletion
+        resetForNextStep(steps.size)
     }
 
     private fun completeEvaluation(nowMs: Long) {
@@ -581,11 +769,15 @@ class SessionEngine(
 
     private fun resetForNextStep(nextIndex: Int) {
         stepIndex = nextIndex
+        lastCountdownSec = Int.MAX_VALUE
+        stillness.restart(logicalNowMs)
+        steps.getOrNull(nextIndex)?.let { treadmillSpeedKmh = treadmillSpeedFor(it) }
         stepActiveMs = 0L
         stepStartDistanceMeters = distanceMeters
         stepHrSum = 0L
         stepHrCount = 0
         stepHrMax = null
+        stepCadence = CadenceTotals()
         stepBelowLowMs = 0L
         stepInRangeMs = 0L
         stepAboveHighMs = 0L
@@ -595,6 +787,7 @@ class SessionEngine(
     private fun resetAlertTrackers() {
         hrAlert = null
         paceAlert = null
+        cadenceAlert = null
     }
 
     // ---------- Step results / cues ----------
@@ -644,6 +837,7 @@ class SessionEngine(
             maxHr = maxHr,
             rangeStats = rangeStats,
             repResult = repResult,
+            avgCadence = stepCadence.averageSpm,
         )
     }
 
@@ -684,8 +878,11 @@ class SessionEngine(
         )
     }
 
-    private fun startText(step: StepSpec): String =
-        if (step.kind == BlockType.REST) VoiceTexts.restStart(step) else VoiceTexts.stepStart(step)
+    private fun startText(step: StepSpec): String {
+        val text = if (step.kind == BlockType.REST) VoiceTexts.restStart(step) else VoiceTexts.stepStart(step)
+        val speed = treadmillSpeedFor(step)?.takeIf { it != treadmillSpeedKmh } ?: return text
+        return "$text ${VoiceTexts.treadmillSpeed(speed)}"
+    }
 
     private fun queueCue(cue: VoiceCue, vibrate: VibrateKind?) {
         pendingCues += PendingCue(cue, vibrate)
@@ -755,13 +952,23 @@ class SessionEngine(
             startedAtMs = startedAtMs,
             activeTimeMs = activeTimeMs,
             distanceMeters = distanceMeters,
-            currentPaceSecPerKm = if (running) trackProcessor.smoothedPace(nowMs) else null,
+            currentPaceSecPerKm = if (running) currentPace(nowMs) else null,
             hrBpm = if (running) freshHrAt(nowMs) else null,
             activeStep = activeStep,
             freeGoals = plan.freeGoals,
             distanceGoalReached = distanceGoalReached,
             gpsHasFix = gpsHasFix,
             completedSteps = completedSteps.size,
+            planCompleted = planCompleted,
+            extraTimeMs = if (planCompleted) stepActiveMs else 0L,
+            extraDistanceMeters = if (planCompleted) {
+                (distanceMeters - stepStartDistanceMeters).coerceAtLeast(0.0)
+            } else {
+                0.0
+            },
+            cadenceSpm = if (running) cadenceTracker.cadenceAt(nowMs) else null,
+            treadmillSpeedKmh = treadmillSpeedKmh,
+            autoPaused = autoPaused,
         )
     }
 
@@ -813,6 +1020,8 @@ class SessionEngine(
             splits = splits.toList(),
             completedAllSteps = plan.mode == SessionMode.INTERVAL && finishedByCompletion && !skippedAny,
             finishedByCompletion = finishedByCompletion,
+            avgCadence = sessionCadence.averageSpm,
+            treadmill = treadmillSpeedKmh != null,
         )
     }
 
@@ -849,6 +1058,12 @@ class SessionEngine(
         skippedAny = skippedAny,
         finishedByCompletion = finishedByCompletion,
         gpsHasFix = gpsHasFix,
+        sessionCadence = sessionCadence,
+        stepCadence = stepCadence,
+        splitCadence = splitCadence,
+        autoPaused = autoPaused,
+        treadmillSpeedKmh = treadmillSpeedKmh,
+        treadmillBlockSpeeds = treadmillBlockSpeeds.toMap(),
     )
 
     private fun publishState() {
@@ -866,6 +1081,13 @@ class SessionEngine(
         const val PACE_CONFIRM_MS: Long = 10_000L
         const val HR_HYSTERESIS: Int = 3
         const val PACE_HYSTERESIS: Int = 5
+        const val CADENCE_CONFIRM_MS: Long = 10_000L
+        const val CADENCE_HYSTERESIS: Int = 3
+        const val MIN_RUNNING_CADENCE: Int = 130
+        const val TREADMILL_POINT_INTERVAL_MS: Long = 1_000L
+        const val SPLIT_EPSILON_METERS: Double = 0.001
+        const val AUTO_PAUSE_MS: Long = 20_000L
+        const val STEP_COUNTDOWN_SEC: Int = 3
         const val HIGH_SUPPRESSION_MS: Long = 3_000L
     }
 }

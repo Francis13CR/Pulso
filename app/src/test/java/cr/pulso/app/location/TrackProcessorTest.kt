@@ -200,4 +200,73 @@ class TrackProcessorTest {
         assertEquals(0.0, first.distanceDeltaMeters, 1e-6)
         assertEquals(0.0, first.totalDistanceMeters, 1e-6)
     }
+
+    /**
+     * Shape of a real recording: steady ~3.4 m/s, then the position slides forward at ~5 m/s for
+     * about ten seconds while it settles.
+     */
+    private fun paceDuringPositionSlide(withSpeed: Boolean): List<Int> {
+        val p = processor()
+        var meters = 0.0
+        val paces = mutableListOf<Int>()
+        for (second in 0..60) {
+            if (second > 0) meters += if (second in 31..40) 5.0 else 3.4
+            val outcome = p.addFix(
+                second * 1_000L,
+                latAt(meters),
+                startLon,
+                4f,
+                speedMps = if (withSpeed) 3.4f else null,
+                speedAccuracyMps = if (withSpeed) 0.3f else null,
+            )
+            if (second >= 20) paces += outcome.smoothedPaceSecPerKm!!
+        }
+        return paces
+    }
+
+    @Test
+    fun receiverSpeedKeepsPaceSteadyWhilePositionSlides() {
+        // Without receiver speed the slide shows up as a sprint (the reported bug)...
+        assertTrue(paceDuringPositionSlide(withSpeed = false).min() < 235)
+        // ...with it, the pace stays at the real 4:54 /km.
+        assertTrue(paceDuringPositionSlide(withSpeed = true).all { it in 293..295 })
+    }
+
+    @Test
+    fun receiverSpeedDoesNotAlterDistance() {
+        val p = processor()
+        for (second in 0..20) {
+            p.addFix(second * 1_000L, latAt(3.0 * second), startLon, 4f, 9f, 0.3f)
+        }
+        assertEquals(60.0, p.totalDistanceMeters, 0.1)
+    }
+
+    @Test
+    fun unreliableReceiverSpeedFallsBackToPositions() {
+        val p = processor()
+        for (second in 0..20) {
+            p.addFix(second * 1_000L, latAt(4.0 * second), startLon, 4f, 9f, 5f)
+        }
+        assertEquals(250, p.smoothedPace(20_000L))
+    }
+
+    @Test
+    fun standingStillShowsNoPaceEvenWithReceiverSpeed() {
+        val p = processor()
+        for (second in 0..20) {
+            p.addFix(second * 1_000L, latAt(0.0), startLon, 4f, 0.1f, 0.3f)
+        }
+        assertNull(p.smoothedPace(20_000L))
+    }
+
+    @Test
+    fun resetAnchorDiscardsOldReceiverSpeeds() {
+        val p = processor()
+        for (second in 0..20) {
+            p.addFix(second * 1_000L, latAt(4.0 * second), startLon, 4f, 4f, 0.3f)
+        }
+        p.resetAnchor()
+        p.addFix(21_000L, latAt(84.0), startLon, 4f, 4f, 0.3f)
+        assertNull(p.smoothedPace(21_000L))
+    }
 }

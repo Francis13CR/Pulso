@@ -17,7 +17,15 @@ object TcxWriter {
     private val utcFormatter: DateTimeFormatter =
         DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).withZone(ZoneOffset.UTC)
 
-    fun write(summary: SessionSummary, points: List<TrackPointRecord>): String {
+    // <Calories> is an xsd:unsignedShort in the TCX v2 schema.
+    private const val MAX_CALORIES = 65_535
+    private const val MAX_RUN_CADENCE = 254L
+
+    fun write(
+        summary: SessionSummary,
+        points: List<TrackPointRecord>,
+        caloriesKcal: Int? = null,
+    ): String {
         val sb = StringBuilder(1024 + points.size * 320)
         sb.append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
         sb.append("<TrainingCenterDatabase xmlns=\"").append(TCX_NS).append("\">\n")
@@ -38,10 +46,11 @@ object TcxWriter {
             .append("</TotalTimeSeconds>\n")
         sb.append("        <DistanceMeters>").append(formatDecimal(summary.distanceMeters, 3))
             .append("</DistanceMeters>\n")
-        // Calories is a required element in the TCX v2 schema even though Pulso does not
-        // estimate energy expenditure. Omitting it makes the file schema-invalid and Strava
+        // Calories is a required element in the TCX v2 schema so 0 is
+        // written when there is no estimate. Omitting it makes the file schema-invalid and Strava
         // ignores heart-rate data from such uploads.
-        sb.append("        <Calories>0</Calories>\n")
+        sb.append("        <Calories>").append((caloriesKcal ?: 0).coerceIn(0, MAX_CALORIES))
+            .append("</Calories>\n")
         // Official TCX v2 Lap order: AverageHeartRateBpm precedes MaximumHeartRateBpm.
         summary.avgHr?.let {
             sb.append("        <AverageHeartRateBpm><Value>").append(it)
@@ -58,12 +67,14 @@ object TcxWriter {
         points.forEachIndexed { index, point ->
             sb.append("          <Trackpoint>\n")
             sb.append("            <Time>").append(formatTime(point.timeMs)).append("</Time>\n")
-            sb.append("            <Position>\n")
-            sb.append("              <LatitudeDegrees>").append(formatDecimal(point.latitude, 7))
-                .append("</LatitudeDegrees>\n")
-            sb.append("              <LongitudeDegrees>").append(formatDecimal(point.longitude, 7))
-                .append("</LongitudeDegrees>\n")
-            sb.append("            </Position>\n")
+            if (point.latitude != null && point.longitude != null) {
+                sb.append("            <Position>\n")
+                sb.append("              <LatitudeDegrees>").append(formatDecimal(point.latitude, 7))
+                    .append("</LatitudeDegrees>\n")
+                sb.append("              <LongitudeDegrees>").append(formatDecimal(point.longitude, 7))
+                    .append("</LongitudeDegrees>\n")
+                sb.append("            </Position>\n")
+            }
             point.elevationM?.let {
                 sb.append("            <AltitudeMeters>").append(formatDecimal(it, 3))
                     .append("</AltitudeMeters>\n")
@@ -75,11 +86,19 @@ object TcxWriter {
                     .append("</Value></HeartRateBpm>\n")
             }
             val speed = computeSpeed(points, index)
-            if (speed != null) {
+            // ActivityExtension v2 counts one foot (strides per minute), so half the steps; Strava
+            // doubles it back when showing a run.
+            val runCadence = point.cadence?.let { Math.round(it / 2.0).coerceIn(0L, MAX_RUN_CADENCE) }
+            if (speed != null || runCadence != null) {
                 sb.append("            <Extensions>\n")
                 sb.append("              <TPX xmlns=\"").append(TPX_NS).append("\">\n")
-                sb.append("                <Speed>").append(formatDecimal(speed, 3))
-                    .append("</Speed>\n")
+                speed?.let {
+                    sb.append("                <Speed>").append(formatDecimal(it, 3))
+                        .append("</Speed>\n")
+                }
+                runCadence?.let {
+                    sb.append("                <RunCadence>").append(it).append("</RunCadence>\n")
+                }
                 sb.append("              </TPX>\n")
                 sb.append("            </Extensions>\n")
             }

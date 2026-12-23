@@ -233,11 +233,12 @@ internal fun AiSettingsSection(
         )
 
         Text(
-            text = "Perfil para el análisis (opcional)",
+            text = "Perfil (opcional)",
             style = MaterialTheme.typography.titleMedium,
         )
         Text(
-            text = "Solo se envía si tocás Analizar; se guarda en este teléfono. " +
+            text = "Se usa para estimar las calorías y como contexto del análisis. Se guarda en este " +
+                "teléfono y solo se envía si tocas Analizar. " +
                 "Puedes dejar los campos vacíos.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,

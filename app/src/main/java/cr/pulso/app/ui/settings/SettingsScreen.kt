@@ -1,5 +1,8 @@
 package cr.pulso.app.ui.settings
 
+import cr.pulso.app.data.hasActivityRecognitionPermission
+import cr.pulso.app.data.activityRecognitionPermissions
+import cr.pulso.app.cadence.hasStepDetector
 import android.Manifest
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -111,6 +114,9 @@ fun SettingsScreen(
                 SectionTitle("Alertas")
                 AlertsSection(container, current)
 
+                SectionTitle("Durante el entrenamiento")
+                WorkoutBehaviourSection(container, current)
+
                 SectionTitle("Banda")
                 BandSettingsSection(container, current, onOpenBand)
 
@@ -119,6 +125,9 @@ fun SettingsScreen(
 
                 SectionTitle("Análisis con IA")
                 AiSettingsSection(container, current)
+
+                SectionTitle("Respaldo")
+                BackupSection(container, current)
 
                 SectionTitle("Batería y permisos")
                 PermissionsSection(container)
@@ -280,6 +289,9 @@ private val RepeatOptions: List<Pair<Long, String>> = listOf(
     0L to "Nunca",
 )
 
+private val MinCadenceOptions: List<Pair<Int?, String>> =
+    listOf(null to "Nunca") + listOf(155, 160, 165, 170, 175, 180).map { it to it.toString() }
+
 @Composable
 private fun AlertsSection(
     container: AppContainer,
@@ -359,6 +371,34 @@ private fun AlertsSection(
                 )
             }
         }
+        Text(
+            text = "Avisar si la cadencia baja de",
+            style = MaterialTheme.typography.titleMedium,
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            MinCadenceOptions.forEach { (spm, label) ->
+                FilterChip(
+                    selected = settings.minCadenceSpm == spm,
+                    onClick = {
+                        scope.launch {
+                            runCatching { repository.update { it.copy(minCadenceSpm = spm) } }
+                        }
+                    },
+                    label = { Text(text = label) },
+                )
+            }
+        }
+        Text(
+            text = "En pasos por minuto. Avisa en corrida libre y en las series; no en " +
+                "calentamiento, descansos ni enfriamiento, ni si vas caminando.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
         SecondaryButton(
             text = "Probar voz",
             onClick = {
@@ -374,6 +414,91 @@ private fun AlertsSection(
         )
         Text(
             text = "Si el dispositivo no tiene una voz en español instalada, la prueba será silenciosa.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+// ---------- Durante el entrenamiento ----------
+
+private val StartCountdownOptions: List<Pair<Int, String>> =
+    listOf(0 to "Sin cuenta", 3 to "3 s", 5 to "5 s", 10 to "10 s")
+
+private val MetronomeOptions: List<Pair<Int?, String>> =
+    listOf(null to "Apagado") + (150..190 step 5).map { it to it.toString() }
+
+@Composable
+private fun WorkoutBehaviourSection(container: AppContainer, settings: AppSettings) {
+    val scope = rememberCoroutineScope()
+    val repository: SettingsRepository = container.settingsRepository
+    OutlinedSectionCard {
+        Text(
+            text = "Cuenta regresiva para empezar",
+            style = MaterialTheme.typography.titleMedium,
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            StartCountdownOptions.forEach { (seconds, label) ->
+                FilterChip(
+                    selected = settings.startCountdownSec == seconds,
+                    onClick = {
+                        scope.launch {
+                            runCatching { repository.update { it.copy(startCountdownSec = seconds) } }
+                        }
+                    },
+                    label = { Text(text = label) },
+                )
+            }
+        }
+        SwitchRow(
+            title = "Pitidos al final de cada paso",
+            checked = settings.stepCountdownEnabled,
+            onCheckedChange = { value ->
+                scope.launch {
+                    runCatching { repository.update { it.copy(stepCountdownEnabled = value) } }
+                }
+            },
+            description = "Tres pitidos cortos y uno largo al terminar cada serie o descanso.",
+        )
+        SwitchRow(
+            title = "Pausa automática",
+            checked = settings.autoPauseEnabled,
+            onCheckedChange = { value ->
+                scope.launch {
+                    runCatching { repository.update { it.copy(autoPauseEnabled = value) } }
+                }
+            },
+            description = "Pausa si llevas más de 20 s sin moverte y sigue sola al retomar. No actúa en los descansos ni en cinta.",
+        )
+        Text(
+            text = "Metrónomo",
+            style = MaterialTheme.typography.titleMedium,
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            MetronomeOptions.forEach { (spm, label) ->
+                FilterChip(
+                    selected = settings.metronomeSpm == spm,
+                    onClick = {
+                        scope.launch {
+                            runCatching { repository.update { it.copy(metronomeSpm = spm) } }
+                        }
+                    },
+                    label = { Text(text = label) },
+                )
+            }
+        }
+        Text(
+            text = "En pasos por minuto. Suena mientras corres, encima de tu música, y se calla en pausas y descansos.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -472,6 +597,9 @@ private fun PermissionsSection(container: AppContainer) {
     var locationPermanent by remember { mutableStateOf(false) }
     var bluetoothPermanent by remember { mutableStateOf(false) }
     var notificationsPermanent by remember { mutableStateOf(false) }
+    val stepDetectorPresent = remember { hasStepDetector(context) }
+    val activityGranted = remember(resumeTick, localTick) { hasActivityRecognitionPermission(context) }
+    var activityPermanent by remember { mutableStateOf(false) }
 
     val locationLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
@@ -513,6 +641,14 @@ private fun PermissionsSection(container: AppContainer) {
         }
     }
 
+    val activityLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) {
+        localTick++
+        activityPermanent = !hasActivityRecognitionPermission(context) &&
+            activityRecognitionPermissions().any { hasPermanentlyDenied(context, it) }
+    }
+
     OutlinedSectionCard {
         PermissionRow(
             title = "Ubicación precisa",
@@ -541,6 +677,24 @@ private fun PermissionsSection(container: AppContainer) {
                     openAppDetailsSettings(context)
                 } else {
                     bluetoothLauncher.launch(bluetoothPermissions())
+                }
+            },
+        )
+        PermissionRow(
+            title = "Actividad física (cadencia)",
+            granted = stepDetectorPresent && activityGranted,
+            status = when {
+                !stepDetectorPresent -> "Este teléfono no tiene detector de pasos"
+                activityGranted -> "Concedido"
+                else -> "Pendiente"
+            },
+            actionEnabled = stepDetectorPresent,
+            actionText = if (activityGranted || activityPermanent) "Ajustes" else "Permitir",
+            onAction = {
+                if (activityGranted || activityPermanent) {
+                    openAppDetailsSettings(context)
+                } else {
+                    activityLauncher.launch(activityRecognitionPermissions())
                 }
             },
         )

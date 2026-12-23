@@ -70,6 +70,7 @@ fun HomeScreen(
     onFreeRun: () -> Unit,
     onIntervals: () -> Unit,
     onHistory: () -> Unit,
+    onProgress: () -> Unit,
     onOpenSession: (String) -> Unit,
     onResumeActive: () -> Unit,
 ) {
@@ -292,11 +293,16 @@ fun HomeScreen(
                             modifier = Modifier.weight(1f),
                         )
                         SecondaryButton(
-                            text = "Ajustes",
-                            onClick = onOpenSettings,
+                            text = "Progreso",
+                            onClick = onProgress,
                             modifier = Modifier.weight(1f),
                         )
                     }
+                    SecondaryButton(
+                        text = "Ajustes",
+                        onClick = onOpenSettings,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                 }
             }
 

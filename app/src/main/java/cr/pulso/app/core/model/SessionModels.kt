@@ -18,6 +18,8 @@ data class SessionPlan(
     val title: String,
     val steps: List<StepSpec> = emptyList(),
     val freeGoals: FreeRunGoals? = null,
+    /** Initial belt speed; non-null means a treadmill workout, recorded without GPS. */
+    val treadmillSpeedKmh: Double? = null,
 )
 
 @Serializable
@@ -52,17 +54,29 @@ data class SessionSnapshot(
     val distanceGoalReached: Boolean,
     val gpsHasFix: Boolean,
     val completedSteps: Int,
+    /** Interval plan done; the session keeps recording as a free run until finished. */
+    val planCompleted: Boolean = false,
+    val extraTimeMs: Long = 0L,
+    val extraDistanceMeters: Double = 0.0,
+    /** Steps per minute counting both feet; null without a recent reading. */
+    val cadenceSpm: Int? = null,
+    /** Current belt speed; null outdoors. */
+    val treadmillSpeedKmh: Double? = null,
+    /** Paused by standing still: it resumes by itself. */
+    val autoPaused: Boolean = false,
 )
 
 @Serializable
 data class TrackPointRecord(
     val timeMs: Long,
-    val latitude: Double,
-    val longitude: Double,
+    /** Null on a treadmill, like [longitude]. */
+    val latitude: Double?,
+    val longitude: Double?,
     val elevationM: Double?,
     val accuracyM: Float,
     val distanceMeters: Double,
     val activeTimeMs: Long,
     val heartRate: Int?,
     val stepIndex: Int?,
+    val cadence: Int? = null,
 )

@@ -27,6 +27,7 @@ import cr.pulso.app.ui.history.HistoryScreen
 import cr.pulso.app.ui.history.SessionDetailScreen
 import cr.pulso.app.ui.home.HomeScreen
 import cr.pulso.app.ui.onboarding.OnboardingScreen
+import cr.pulso.app.ui.progress.ProgressScreen
 import cr.pulso.app.ui.settings.SettingsScreen
 import cr.pulso.app.ui.summary.SummaryScreen
 import cr.pulso.app.ui.templates.TemplateEditorScreen
@@ -53,6 +54,7 @@ object PulsoRoutes {
     const val ACTIVE_RUN = "active_run"
     const val SUMMARY = "summary/{sessionId}"
     const val HISTORY = "history"
+    const val PROGRESS = "progress"
     const val SESSION_DETAIL = "session_detail/{sessionId}"
     const val BAND = "band"
     const val SETTINGS = "settings"
@@ -165,6 +167,7 @@ fun AppNav(
                 onFreeRun = { navController.navigate(PulsoRoutes.FREE_SETUP) },
                 onIntervals = { navController.navigate(PulsoRoutes.TEMPLATES) },
                 onHistory = { navController.navigate(PulsoRoutes.HISTORY) },
+                onProgress = { navController.navigate(PulsoRoutes.PROGRESS) },
                 onOpenSession = { sessionId ->
                     navController.navigate(PulsoRoutes.sessionDetail(sessionId))
                 },
@@ -271,6 +274,15 @@ fun AppNav(
         }
         composable(PulsoRoutes.HISTORY) {
             HistoryScreen(
+                container = container,
+                onBack = { navController.popBackStack() },
+                onOpenSession = { sessionId ->
+                    navController.navigate(PulsoRoutes.sessionDetail(sessionId))
+                },
+            )
+        }
+        composable(PulsoRoutes.PROGRESS) {
+            ProgressScreen(
                 container = container,
                 onBack = { navController.popBackStack() },
                 onOpenSession = { sessionId ->

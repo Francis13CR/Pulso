@@ -27,6 +27,7 @@ class StravaClient(
         tcxFile: File,
         name: String,
         externalId: String,
+        treadmill: Boolean = false,
     ): UploadOutcome {
         val bytes = try {
             tcxFile.readBytes()
@@ -38,8 +39,10 @@ class StravaClient(
             .setType(MultipartBody.FORM)
             .addFormDataPart("data_type", "tcx")
             .addFormDataPart("name", name)
-            .addFormDataPart("activity_type", "Run")
+            .addFormDataPart("sport_type", "Run")
             .addFormDataPart("external_id", externalId)
+            // Strava has no treadmill sport type: it is a run flagged as done on a trainer.
+            .addFormDataPart("trainer", if (treadmill) "1" else "0")
             .addFormDataPart(
                 "file",
                 tcxFile.name,
@@ -55,7 +58,7 @@ class StravaClient(
 
         val uploadBody = when (val result = execute(uploadRequest, "subir el entrenamiento")) {
             is CallResult.Ok -> result.body
-            is CallResult.Error -> return UploadOutcome.Error(result.message)
+            is CallResult.Error -> return UploadOutcome.Error(result.message, retryable = result.retryable)
         }
         val upload = decodeUpload(uploadBody)
             ?: return UploadOutcome.Error(
@@ -78,7 +81,7 @@ class StravaClient(
                 .build()
             val pollBody = when (val result = execute(pollRequest, "consultar la subida")) {
                 is CallResult.Ok -> result.body
-                is CallResult.Error -> return UploadOutcome.Error(result.message)
+                is CallResult.Error -> return UploadOutcome.Error(result.message, retryable = result.retryable)
             }
             val status = decodeUpload(pollBody)
                 ?: return UploadOutcome.Error(
@@ -118,7 +121,7 @@ class StravaClient(
         val response = try {
             http.newCall(request).execute()
         } catch (e: IOException) {
-            return CallResult.Error("No se pudo conectar con Strava al $action: ${e.message}")
+            return CallResult.Error("No se pudo conectar con Strava al $action: ${e.message}", retryable = true)
         }
         return try {
             response.use { resp ->
@@ -126,13 +129,14 @@ class StravaClient(
                 if (!resp.isSuccessful) {
                     CallResult.Error(
                         "Strava respondió HTTP ${resp.code} al $action: ${body.take(200)}",
+                        retryable = isTransientHttpError(resp.code),
                     )
                 } else {
                     CallResult.Ok(body)
                 }
             }
         } catch (e: IOException) {
-            CallResult.Error("No se pudo leer la respuesta de Strava al $action: ${e.message}")
+            CallResult.Error("No se pudo leer la respuesta de Strava al $action: ${e.message}", retryable = true)
         }
     }
 
@@ -145,7 +149,7 @@ class StravaClient(
 
     private sealed interface CallResult {
         data class Ok(val body: String) : CallResult
-        data class Error(val message: String) : CallResult
+        data class Error(val message: String, val retryable: Boolean) : CallResult
     }
 
     @Serializable

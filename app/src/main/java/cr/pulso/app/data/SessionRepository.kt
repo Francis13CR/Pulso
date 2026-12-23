@@ -1,6 +1,9 @@
 package cr.pulso.app.data
 
 import androidx.room.withTransaction
+import cr.pulso.app.analysis.HrTime
+import cr.pulso.app.analysis.RoutineComparison
+import cr.pulso.app.analysis.TimedDistance
 import cr.pulso.app.core.model.FreeRunGoals
 import cr.pulso.app.core.model.SessionMode
 import cr.pulso.app.core.model.SessionPlan
@@ -49,6 +52,7 @@ class SessionRepository(private val db: PulsoDatabase) {
             freeGoalsJson = plan.freeGoals?.let { DbJson.encodeToString(it) },
             uploadStatus = UploadStatus.NOT_UPLOADED.name,
             lastUpdatedAtMs = System.currentTimeMillis(),
+            treadmillSpeedKmh = plan.treadmillSpeedKmh,
         )
         val steps = if (plan.mode == SessionMode.INTERVAL) {
             plan.steps.mapIndexed { index, spec ->
@@ -98,6 +102,23 @@ class SessionRepository(private val db: PulsoDatabase) {
     suspend fun getTrackPoints(sessionId: String): List<TrackPointEntity> =
         dao.getTrackPoints(sessionId)
 
+    suspend fun getTimedDistances(sessionId: String): List<TimedDistance> =
+        dao.getTimedDistances(sessionId)
+
+    suspend fun getHrHistogram(sessionIds: List<String>): List<HrTime> =
+        if (sessionIds.isEmpty()) emptyList() else dao.getHrHistogram(sessionIds)
+
+    /** Earlier sessions of the same interval routine, newest first. */
+    suspend fun getEarlierSameRoutine(detail: SessionDetail, limit: Int = 5): List<SessionDetail> {
+        val found = mutableListOf<SessionDetail>()
+        for (id in dao.getEarlierIntervalIds(detail.session.startedAtMs, SAME_ROUTINE_SCAN)) {
+            val other = getSessionDetail(id) ?: continue
+            if (other.summary != null && RoutineComparison.isSameRoutine(detail.plan, other.plan)) found += other
+            if (found.size == limit) break
+        }
+        return found
+    }
+
     suspend fun loadActiveSession(): ActiveSessionRecord? {
         val session = dao.getActiveSession() ?: return null
         val checkpoint = session.checkpointJson
@@ -115,12 +136,14 @@ class SessionRepository(private val db: PulsoDatabase) {
         )
     }
 
+    /** [trackDistanceFactor] rescales the stored points when the treadmill distance was corrected. */
     suspend fun finishSession(
         sessionId: String,
         summary: SessionSummary,
         steps: List<StepResult>,
         tcxPath: String,
         endedAtMs: Long,
+        trackDistanceFactor: Double = 1.0,
     ): Boolean = db.withTransaction {
         val existing = dao.getSession(sessionId) ?: return@withTransaction false
         if (existing.status == SessionStatus.FINISHED.name) return@withTransaction false
@@ -143,6 +166,7 @@ class SessionRepository(private val db: PulsoDatabase) {
             lastUpdatedAtMs = endedAtMs,
         )
         if (updated == 0) return@withTransaction false
+        if (trackDistanceFactor != 1.0) dao.scaleTrackPointDistances(sessionId, trackDistanceFactor)
 
         steps.forEach { result ->
             dao.updateStepResult(
@@ -232,5 +256,10 @@ class SessionRepository(private val db: PulsoDatabase) {
         title = title,
         steps = steps.map { DbJson.decodeFromString<StepSpec>(it.specJson) },
         freeGoals = freeGoalsJson?.let { DbJson.decodeFromString<FreeRunGoals>(it) },
+        treadmillSpeedKmh = treadmillSpeedKmh,
     )
+
+    private companion object {
+        const val SAME_ROUTINE_SCAN = 60
+    }
 }

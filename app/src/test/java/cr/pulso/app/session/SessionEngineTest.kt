@@ -14,6 +14,7 @@ import cr.pulso.app.core.model.SessionStatus
 import cr.pulso.app.core.model.SessionSummary
 import cr.pulso.app.core.model.StepResult
 import cr.pulso.app.core.model.TrackPointRecord
+import cr.pulso.app.core.model.extraSegment
 import cr.pulso.app.voice.VoiceTexts
 import cr.pulso.app.workout.StepLabels
 import kotlinx.serialization.encodeToString
@@ -596,7 +597,7 @@ class SessionEngineTest {
     // ---------- Interval progression and skipping ----------
 
     @Test
-    fun vo2ProgressionEmitsCombinedCuesAtExactBoundariesAndAutoFinishes() {
+    fun vo2ProgressionEmitsCombinedCuesAtExactBoundariesAndContinuesAsFreeRun() {
         val plan = Plans.vo2()
         val steps = plan.steps
         assertEquals(9, steps.size)
@@ -663,8 +664,14 @@ class SessionEngineTest {
             }
         }
 
-        assertEquals(SessionStatus.FINISHED, e.snapshot.status)
+        // The plan is done but the session keeps recording until the user finishes it.
+        assertEquals(SessionStatus.RUNNING, e.snapshot.status)
+        assertTrue(e.snapshot.planCompleted)
+        assertNull(e.snapshot.activeStep)
         assertEquals(9, e.snapshot.completedSteps)
+        assertTrue(h.summaries.isEmpty())
+        e.finish(2_280_000)
+        assertEquals(SessionStatus.FINISHED, e.snapshot.status)
         assertEquals(1, h.summaries.size)
         assertEquals(
             listOf(
@@ -757,7 +764,9 @@ class SessionEngineTest {
             }
         }
 
-        // Any input after auto-finish is a no-op.
+        assertNull(summary.extraSegment())
+
+        // Any input after finishing is a no-op.
         val statesAfterFinish = h.states.size
         val voicesAfterFinish = h.voices.size
         e.onTick(2_281_000)
@@ -773,6 +782,51 @@ class SessionEngineTest {
         assertEquals(statesAfterFinish, h.states.size)
         assertEquals(voicesAfterFinish, h.voices.size)
         assertEquals(2_280_000, e.snapshot.activeTimeMs)
+    }
+
+    @Test
+    fun runningPastTheLastStepAddsExtraTimeAndDistanceUntilFinished() {
+        val steps = listOf(
+            Plans.step(kind = BlockType.WORK, value = 10, target = GoalTarget.HeartRate(140, 152)),
+        )
+        val plan = Plans.interval(steps)
+        val h = SessionHarness(plan, AlertConfig(kmSplitsEnabled = false))
+        val e = h.newEngine()
+        e.start(0)
+        e.fixAt(0, 0.0)
+        for (s in 1..40) {
+            e.fixAt(s, 3.0 * s)
+            // Out of the step's range: must not alert once the plan is over.
+            e.onHr(s * 1_000L, if (s <= 10) 145 else 170)
+        }
+        assertEquals(SessionStatus.RUNNING, e.snapshot.status)
+        assertEquals(30_000L, e.snapshot.extraTimeMs)
+        assertEquals(90.0, e.snapshot.extraDistanceMeters, 0.5)
+        assertEquals(120.0, e.snapshot.distanceMeters, 0.5)
+        assertTrue(h.voices.none { it.kind == CueKind.RANGE })
+        assertEquals(1, h.voices.count { it.kind == CueKind.SESSION_COMPLETE })
+        assertEquals(0, h.trackPoints.first().stepIndex)
+        assertNull(h.trackPoints.last().stepIndex)
+
+        // Surviving a process death keeps the free-run phase instead of restarting the plan.
+        e.pause(40_000)
+        val checkpoint = Json.decodeFromString<EngineCheckpoint>(Json.encodeToString(e.checkpoint(40_000)))
+        val restoredHarness = SessionHarness(plan, AlertConfig(kmSplitsEnabled = false))
+        val restored = restoredHarness.newEngine(checkpoint)
+        assertTrue(restored.snapshot.planCompleted)
+        assertEquals(e.snapshot, restored.snapshot)
+        restored.resume(50_000)
+        restored.onTick(55_000)
+        restored.finish(55_000)
+
+        val summary = restoredHarness.summaries.single()
+        assertTrue(summary.finishedByCompletion)
+        assertTrue(summary.completedAllSteps)
+        assertEquals(1, summary.steps.size)
+        assertEquals(45_000L, summary.activeTimeMs)
+        val extra = summary.extraSegment()!!
+        assertEquals(35_000L, extra.activeTimeMs)
+        assertEquals(90.0, extra.distanceMeters, 0.5)
     }
 
     @Test
@@ -806,6 +860,12 @@ class SessionEngineTest {
 
         e.onTick(6_000)
         e.skip(6_000)
+        assertEquals(SessionStatus.RUNNING, e.snapshot.status)
+        assertTrue(e.snapshot.planCompleted)
+        // Nothing left to skip.
+        e.skip(6_000)
+        assertEquals(3, e.snapshot.completedSteps)
+        e.finish(6_000)
         assertEquals(SessionStatus.FINISHED, e.snapshot.status)
         assertEquals(CueKind.SESSION_COMPLETE, h.voices.last().kind)
         assertEquals(VoiceTexts.sessionComplete(), h.voices.last().text)
@@ -931,6 +991,8 @@ class SessionEngineTest {
             e.fixAt(s, 10.001 * s)
             e.onTick(s * 1_000L)
         }
+        assertTrue(e.snapshot.planCompleted)
+        e.finish(110_000)
         assertEquals(SessionStatus.FINISHED, e.snapshot.status)
         val summary = h.summaries.single()
         assertEquals(1, summary.splits.size)
@@ -1176,7 +1238,7 @@ class SessionEngineTest {
         assertTrue(VibrateKind.HIGH in h.vibrations)
 
         for (s in 4..5) e.onHr(s * 1_000L, 155)
-        assertEquals(SessionStatus.FINISHED, e.snapshot.status)
+        assertTrue(e.snapshot.planCompleted)
         assertTrue(h.voices.isEmpty())
         assertEquals(
             listOf(VibrateKind.STEP, VibrateKind.HIGH, VibrateKind.STEP, VibrateKind.COMPLETE),
@@ -1349,6 +1411,8 @@ class SessionEngineTest {
                 engine.fixAt(wallSec, 2.8 * activeSeconds)
                 engine.onTick(wallSec * 1_000L)
             }
+            assertTrue(engine.snapshot.planCompleted)
+            engine.finish(75_000)
         }
 
         val refHarness = SessionHarness(plan, config)
@@ -1470,5 +1534,127 @@ class SessionEngineTest {
         assertEquals(160, summary.avgHr)
         assertEquals(170, summary.maxHr)
         assertEquals(2_000, summary.activeTimeMs)
+    }
+
+    // ---------- Cadence ----------
+
+    /** Ticks once per second in [seconds], feeding steps at [spm] in between. */
+    private fun SessionEngine.runAtCadence(seconds: IntRange, spm: Int, clock: StepClock) {
+        for (s in seconds) {
+            val now = s * 1_000L
+            while (clock.nextMs <= now) {
+                onStep(clock.nextMs)
+                clock.nextMs += 60_000L / spm
+            }
+            onTick(now)
+        }
+    }
+
+    private class StepClock(var nextMs: Long = 0L)
+
+    @Test
+    fun cadenceIsShownAveragedPerStepAndStoredInTrackPoints() {
+        val h = SessionHarness(
+            Plans.interval(
+                listOf(
+                    Plans.step(value = 30),
+                    Plans.step(kind = BlockType.REST, value = 30),
+                ),
+            ),
+        )
+        val e = h.newEngine()
+        val clock = StepClock()
+        e.start(0)
+        e.runAtCadence(1..30, 200, clock)
+        assertEquals(200, e.snapshot.cadenceSpm)
+        e.fixAt(30, 0.0)
+        assertEquals(200, h.trackPoints.last().cadence)
+        e.runAtCadence(31..60, 120, clock)
+        e.finish(60_000)
+
+        val summary = h.summaries.single()
+        assertEquals(200, summary.steps[0].avgCadence)
+        assertTrue(summary.steps[1].avgCadence!! in 120..140)
+        assertTrue(summary.avgCadence!! in 155..175)
+    }
+
+    @Test
+    fun cadenceIsNullWithoutStepsAndAfterPausing() {
+        val h = SessionHarness(Plans.free())
+        val e = h.newEngine()
+        val clock = StepClock()
+        e.start(0)
+        e.onTick(5_000)
+        assertNull(e.snapshot.cadenceSpm)
+        clock.nextMs = 5_000
+        e.runAtCadence(6..20, 150, clock)
+        assertEquals(150, e.snapshot.cadenceSpm)
+        e.pause(20_000)
+        e.onStep(20_300)
+        assertNull(e.snapshot.cadenceSpm)
+        e.resume(21_000)
+        e.onTick(22_000)
+        assertNull(e.snapshot.cadenceSpm)
+    }
+
+    @Test
+    fun lowCadenceAlertsWhileRunningButNotWhenWalkingOrDisabled() {
+        fun voicesAt(spm: Int, minimum: Int?): List<String> {
+            val h = SessionHarness(Plans.free(), AlertConfig(minCadenceSpm = minimum, repeatIntervalMs = 0))
+            val e = h.newEngine()
+            e.start(0)
+            e.runAtCadence(1..40, spm, StepClock())
+            return h.voices.map { it.text }
+        }
+
+        assertEquals(listOf(VoiceTexts.cadenceLow(150, 170)), voicesAt(150, 170))
+        assertTrue(voicesAt(200, 170).isEmpty())
+        assertTrue(voicesAt(100, 170).isEmpty())
+        assertTrue(voicesAt(150, null).isEmpty())
+    }
+
+    @Test
+    fun lowCadenceAlertIsSilentDuringRest() {
+        val h = SessionHarness(
+            Plans.interval(listOf(Plans.step(kind = BlockType.REST, value = 60))),
+            AlertConfig(minCadenceSpm = 170),
+        )
+        val e = h.newEngine()
+        e.start(0)
+        h.voices.clear()
+        e.runAtCadence(1..40, 150, StepClock())
+        assertTrue(h.voices.isEmpty())
+    }
+
+    @Test
+    fun cadenceAveragesSurviveARestore() {
+        val h = SessionHarness(Plans.free())
+        val e = h.newEngine()
+        e.start(0)
+        e.runAtCadence(1..30, 150, StepClock())
+        val saved = Json.decodeFromString<EngineCheckpoint>(Json.encodeToString(e.checkpoint(30_000)))
+
+        val restored = h.newEngine(saved)
+        restored.onTick(60_000)
+        restored.finish(61_000)
+        assertEquals(150, h.summaries.single().avgCadence)
+    }
+
+    @Test
+    fun kilometreSplitCarriesItsOwnCadence() {
+        val h = SessionHarness(Plans.free())
+        val e = h.newEngine()
+        val clock = StepClock()
+        e.start(0)
+        for (s in 0..400) {
+            e.runAtCadence(s..s, if (s <= 200) 150 else 200, clock)
+            e.fixAt(s, s * 5.0)
+        }
+        val splitTexts = h.voices.filter { it.kind == CueKind.SPLIT }.map { it.text }
+        assertTrue(splitTexts[0], splitTexts[0].endsWith("cadencia 150."))
+        e.finish(401_000)
+        val splits = h.summaries.single().splits
+        assertEquals(150, splits[0].avgCadence)
+        assertTrue(splits[1].avgCadence!! in 197..200)
     }
 }

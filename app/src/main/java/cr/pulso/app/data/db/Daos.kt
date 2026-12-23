@@ -5,6 +5,8 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
+import cr.pulso.app.analysis.HrTime
+import cr.pulso.app.analysis.TimedDistance
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -85,6 +87,31 @@ interface SessionDao {
 
     @Query("SELECT * FROM track_points WHERE sessionId = :sessionId ORDER BY idx ASC")
     suspend fun getTrackPoints(sessionId: String): List<TrackPointEntity>
+
+    @Query("UPDATE track_points SET distanceMeters = distanceMeters * :factor WHERE sessionId = :sessionId")
+    suspend fun scaleTrackPointDistances(sessionId: String, factor: Double)
+
+    @Query("SELECT timeMs, distanceMeters FROM track_points WHERE sessionId = :sessionId ORDER BY idx ASC")
+    suspend fun getTimedDistances(sessionId: String): List<TimedDistance>
+
+    /**
+     * Active time spent at each heart rate. Each point lasts until the next one, but never more
+     * than 10 s, so a signal gap is not credited to the last reading before it.
+     */
+    @Query(
+        "SELECT a.heartRate AS bpm, " +
+            "SUM(MIN(MAX(b.activeTimeMs - a.activeTimeMs, 0), 10000)) AS timeMs " +
+            "FROM track_points a JOIN track_points b " +
+            "ON b.sessionId = a.sessionId AND b.idx = a.idx + 1 " +
+            "WHERE a.sessionId IN (:sessionIds) AND a.heartRate IS NOT NULL GROUP BY a.heartRate",
+    )
+    suspend fun getHrHistogram(sessionIds: List<String>): List<HrTime>
+
+    @Query(
+        "SELECT id FROM sessions WHERE status = 'FINISHED' AND mode = 'INTERVAL' " +
+            "AND startedAtMs < :beforeMs ORDER BY startedAtMs DESC LIMIT :limit",
+    )
+    suspend fun getEarlierIntervalIds(beforeMs: Long, limit: Int): List<String>
 
     @Query("SELECT COUNT(*) FROM track_points WHERE sessionId = :sessionId")
     suspend fun countTrackPoints(sessionId: String): Int

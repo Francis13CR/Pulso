@@ -119,8 +119,11 @@ object WorkoutNotification {
         if (snapshot.mode == SessionMode.INTERVAL && step != null) {
             parts += step.label
         }
+        if (snapshot.planCompleted) {
+            parts += "modo libre"
+        }
         if (snapshot.status == SessionStatus.PAUSED) {
-            parts += "PAUSADO"
+            parts += if (snapshot.autoPaused) "PAUSA AUTOMÁTICA" else "PAUSADO"
         }
         return parts.joinToString(" · ")
     }

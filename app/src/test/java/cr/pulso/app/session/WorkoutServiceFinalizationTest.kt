@@ -48,6 +48,7 @@ class WorkoutServiceFinalizationTest {
     @Before
     fun setUp() {
         app = ApplicationProvider.getApplicationContext()
+        runBlocking { app.container.settingsRepository.update { it.copy(startCountdownSec = 0) } }
         controller = Robolectric.buildService(WorkoutService::class.java).create()
         service = controller.get()
     }
@@ -166,6 +167,45 @@ class WorkoutServiceFinalizationTest {
             activeNotification!!.extras.getCharSequence(Notification.EXTRA_TITLE).toString()
                 .contains("Nuevo"),
         )
+    }
+
+    private fun setCountdown(seconds: Int) = runBlocking {
+        app.container.settingsRepository.update { it.copy(startCountdownSec = seconds) }
+    }
+
+    @Test
+    fun countdownRunsBeforeTheWorkoutStarts() {
+        setCountdown(1)
+        val plan = freePlan("Con cuenta")
+        service.onStartCommand(startIntent(plan), 0, 1)
+        assertTrue("Debe mostrar la cuenta", pumpUntil { service.runState.value.countdownSec == 1 })
+        assertNull("Nada se guarda durante la cuenta", sessionRow(plan.sessionId))
+        assertTrue(
+            "Debe empezar al terminar la cuenta",
+            pumpUntil {
+                service.runState.value.countdownSec == null &&
+                    sessionRow(plan.sessionId)?.status == SessionStatus.RUNNING.name
+            },
+        )
+        assertEquals(SessionStatus.RUNNING, service.runState.value.snapshot?.status)
+    }
+
+    @Test
+    fun cancellingTheCountdownLeavesNoSession() {
+        setCountdown(10)
+        val plan = freePlan("Cancelada")
+        service.onStartCommand(startIntent(plan), 0, 1)
+        assertTrue(pumpUntil { service.runState.value.countdownSec != null })
+        service.onStartCommand(actionIntent(WorkoutService.ACTION_CANCEL_START), 0, 2)
+        assertTrue(
+            "Debe volver al estado vacío",
+            pumpUntil {
+                val state = service.runState.value
+                state.countdownSec == null && state.snapshot == null && !state.starting
+            },
+        )
+        assertNull(sessionRow(plan.sessionId))
+        assertTrue(shadowOf(service).isStoppedBySelf)
     }
 
     @Test
@@ -304,5 +344,35 @@ class WorkoutServiceFinalizationTest {
         )
         assertNotNull("La notificación final debe permanecer", shadowOf(notificationManager()).getNotification(WorkoutService.NOTIF_ID_FINAL))
         assertEquals("No se pudo iniciar el entrenamiento.", ShadowToast.getTextOfLatestToast())
+    }
+
+    @Test
+    fun treadmillDistanceTypedAtTheEndReplacesTheEstimate() {
+        val plan = freePlan("Cinta").copy(treadmillSpeedKmh = 10.0)
+        service.onStartCommand(startIntent(plan), 0, 1)
+        assertTrue(
+            "La sesión debe acumular distancia sin GPS",
+            pumpUntil { (service.runState.value.snapshot?.distanceMeters ?: 0.0) > 0.5 },
+        )
+        service.onStartCommand(
+            actionIntent(WorkoutService.ACTION_TREADMILL_SPEED)
+                .putExtra(WorkoutService.EXTRA_SPEED_DELTA_KMH, 2.0),
+            0,
+            2,
+        )
+        assertEquals(12.0, service.runState.value.snapshot?.treadmillSpeedKmh ?: 0.0, 0.0)
+        service.onStartCommand(
+            actionIntent(WorkoutService.ACTION_CONFIRM_FINISH)
+                .putExtra(WorkoutService.EXTRA_FINAL_DISTANCE_METERS, 5_000.0),
+            0,
+            3,
+        )
+        assertTrue(
+            "La sesión debe guardarse",
+            pumpUntil { sessionRow(plan.sessionId)?.status == SessionStatus.FINISHED.name },
+        )
+        val row = sessionRow(plan.sessionId)!!
+        assertEquals(5_000.0, row.distanceMeters, 0.001)
+        assertEquals(10.0, row.treadmillSpeedKmh!!, 0.0)
     }
 }
